@@ -225,7 +225,7 @@ public class DatabaseManager: @unchecked Sendable
             }
             
             // Make sure to always update source URL to be current.
-            try! altStoreSource.setSourceURL(Source.altStoreSourceURL)
+            try altStoreSource.setSourceURL(Source.altStoreSourceURL)
             
             let storeApp: StoreApp
             
@@ -239,6 +239,7 @@ public class DatabaseManager: @unchecked Sendable
                 storeApp.source = altStoreSource
             }
                         
+            storeApp.applyVioletBranding()
             let serialNumber = CertificateManager.shared.getSigningCertificate(at: Bundle.Info.activeBundleURL)?.serialNumber
             
             let installedApp: InstalledApp

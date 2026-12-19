@@ -8,9 +8,9 @@ Enable GitHub Actions on your fork after reviewing its workflows. Push to `viole
 
 ## Sign and install
 
-The usual **My Apps → +** workflow remains available. For local signing, tap the signature icon beside **+**. Choose a trusted unencrypted IPA, P12, password and the matching mobileprovision files. Use exact bundle IDs, including one profile per app extension. Wildcard profiles and changing app IDs are unsupported. Tap **Sign App**, then **Save to Files** or **Install on This Device**.
+The usual **My Apps → +** workflow remains available. For local signing, open **Settings → Certificate Manager**. Choose a trusted unencrypted IPA, P12, password and the matching mobileprovision files. Use exact bundle IDs, including one profile per app extension. Wildcard profiles and changing app IDs are unsupported. Optionally save your identity in the on-device Keychain. Enter your password each session. Tap **Sign App**, then **Save to Files** or **Install on This Device**.
 
-Signing doesn't log into Apple. Save before closing the sheet. Installation requires working SideStore pairing and its normal device connection. Only use profiles authorized for the device. App Store distribution profiles won't install directly. iOS verifies trust, revocation, entitlements and device eligibility. Certificate installs are separate from the Apple ID refresh database and do not automatically renew.
+Signing doesn't log into Apple. Save before closing the sheet. Installation requires working device pairing and its normal device connection. Only use profiles authorized for the device. App Store distribution profiles won't install directly. iOS verifies trust, revocation, entitlements and device eligibility. Certificate installs are separate from the Apple ID refresh database and do not automatically renew.
 
 ## Device checks
 

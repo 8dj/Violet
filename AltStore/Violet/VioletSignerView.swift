@@ -21,21 +21,51 @@ struct VioletSignerView: View {
     @State private var confirm = false
     @State private var failure: String?
     @State private var status = ""
+    @State private var stored: VioletIdentity?
+    @State private var loaded = false
+    @State private var deleting = false
 
     var body: some View {
         NavigationView {
             Form {
-                Section("Application") {
-                    picker(.ipa, "Choose IPA", "square.and.arrow.down", ipa?.lastPathComponent ?? "")
-                }
                 Section {
                     picker(.key, "Certificate", "person.crop.rectangle", keyName)
                     SecureField("P12 password", text: $password)
                     picker(.profiles, "Profiles", "doc.badge.gearshape", profileName)
                 } header: {
-                    Text("Signing identity")
+                    Text("Violet signing identity")
                 } footer: {
                     Text("Choose a P12 and matching mobileprovision files for the app and its extensions. Signing and saving work without pairing.")
+                }
+                Section {
+                    SwiftUI.Button(stored == nil ? "Save Identity" : "Replace Saved Identity") { save() }
+                        .disabled(key == nil || profiles.isEmpty)
+                    if let stored {
+                        Text(stored.label).font(.headline)
+                        Text("Certificate expires \(stored.expires, style: .date)")
+                            .foregroundColor(stored.expires <= Date() ? .red : .secondary)
+                        SwiftUI.Button("Remove Saved Identity", role: .destructive) { deleting = true }
+                            .alert("Remove saved identity?", isPresented: $deleting) {
+                                SwiftUI.Button("Cancel", role: .cancel) {}
+                                SwiftUI.Button("Remove", role: .destructive) {
+                                    run("Removing…") {
+                                        try VioletIdentity.forget()
+                                        stored = nil
+                                        key = nil
+                                        keyName = ""
+                                        profiles = []
+                                        profileName = ""
+                                        password = ""
+                                        return "Saved identity removed."
+                                    }
+                                }
+                            }
+                    }
+                } footer: {
+                    Text("Optional. Save the P12 and profiles in this device’s Keychain. Your password is never saved.")
+                }
+                Section("Application") {
+                    picker(.ipa, "Choose IPA", "square.and.arrow.down", ipa?.lastPathComponent ?? "")
                 }
                 SwiftUI.Button("Sign App") { sign() }
                     .disabled(ipa == nil || key == nil || profiles.isEmpty)
@@ -60,7 +90,7 @@ struct VioletSignerView: View {
                     } header: {
                         Text("Signed App")
                     } footer: {
-                        Text("Install uses SideStore pairing and a local VPN. The profile must allow this device. Save a copy before closing.")
+                        Text("Install uses Violet pairing and a local VPN. The profile must allow this device. Save a copy before closing.")
                     }
                     .sheet(isPresented: $sharing) { VioletExport(url: result.url) }
                     .alert("Install \(result.name)?", isPresented: $confirm) {
@@ -72,7 +102,7 @@ struct VioletSignerView: View {
                 }
             }
             .disabled(busy)
-            .navigationTitle("Certificate Signing")
+            .navigationTitle("Certificate Manager")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -82,6 +112,20 @@ struct VioletSignerView: View {
         }
         .navigationViewStyle(.stack)
         .interactiveDismissDisabled()
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            do {
+                if let identity = try VioletIdentity.load() {
+                    let parsed = try identity.profiles.map { try ALTProvisioningProfile(data: $0) }
+                    stored = identity
+                    key = identity.key
+                    keyName = identity.label
+                    profiles = identity.profiles
+                    profileName = parsed.map { $0.bundleIdentifier }.joined(separator: ", ")
+                }
+            } catch { failure = error.localizedDescription }
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: selection == .profiles) { result in
             do {
                 let urls = try result.get()
@@ -148,6 +192,18 @@ struct VioletSignerView: View {
         return try body(url)
     }
 
+    private func save() {
+        guard let key else { return }
+        let secret = password
+        let data = profiles
+        run("Validating…") {
+            stored = try await Task.detached {
+                try VioletIdentity.save(key: key, password: secret, profiles: data)
+            }.value
+            return "Identity saved on this device."
+        }
+    }
+
     private func sign() {
         guard let ipa, let key else { return }
         run("Signing locally…") {
@@ -165,6 +221,9 @@ struct VioletSignerView: View {
             throw VioletError("Install requires a physical device.")
             #else
             guard result.expires > Date() else { throw VioletError("Signing identity expired.") }
+            guard !AppBootManager.shared.needsPairingPrompt else {
+                throw VioletError("To install, open Settings → Pairing File Management and connect your local VPN. You can save the signed IPA without pairing.")
+            }
             try await ensureMinimuxerReady()
             let device = try await fetchUDID(forceLive: true)
             guard result.devices.allSatisfy({ $0.isEmpty || $0.contains(device) }) else {

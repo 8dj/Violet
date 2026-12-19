@@ -308,6 +308,20 @@ final class SettingsViewController: UITableViewController
         super.viewDidLoad()
         
         #if !os(tvOS)
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 72))
+        var config = UIButton.Configuration.tinted()
+        config.title = "Certificate Manager"
+        config.image = UIImage(systemName: "signature")
+        config.imagePadding = 12
+        config.cornerStyle = .large
+        let manager = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            self?.present(UIHostingController(rootView: VioletSignerView()), animated: true)
+        })
+        manager.frame = header.bounds.insetBy(dx: 18, dy: 10)
+        manager.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        header.addSubview(manager)
+        tableView.tableHeaderView = header
+
         // --- iOS 26 fix ---
         if #available(iOS 26.0, *) {
             let appearance = UINavigationBarAppearance()
@@ -599,7 +613,7 @@ private extension SettingsViewController
             }
             else
             {
-                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Sign in with your Apple ID to download apps from SideStore.", comment: "")
+                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Use your Apple ID for automatic refresh, or open Certificate Manager to sign locally.", comment: "")
             }
             
         case .patreon:
@@ -609,7 +623,7 @@ private extension SettingsViewController
             }
             else
             {
-                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Support the SideStore Team by following our socials or becoming a patron!", comment: "")
+                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Support the upstream open-source developers.", comment: "")
             }
 
         case .account:
@@ -626,7 +640,7 @@ private extension SettingsViewController
             }
             else
             {
-                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Enable Background Refresh to automatically refresh apps in the background when connected to Wi-Fi. \n\nEnable Disable Idle Timeout to allow SideStore to keep your device awake during a refresh or install of any apps.", comment: "")
+                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Enable Background Refresh to automatically refresh apps in the background when connected to Wi-Fi. \n\nEnable Disable Idle Timeout to allow Violet to keep your device awake during a refresh or install of any apps.", comment: "")
             }
             
         case .display:
@@ -636,7 +650,7 @@ private extension SettingsViewController
             }
             else
             {
-                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Personalize your SideStore experience by choosing an alternate app icon.", comment: "")
+                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Personalize your Violet experience by choosing an alternate app icon.", comment: "")
             }
             
             
@@ -888,7 +902,7 @@ private extension SettingsViewController
     func clearCache()
     {
         let makeCacheTitle: (String) -> String = { sizeString in
-            String(format: NSLocalizedString("Are you sure you want to clear SideStore's cache?\n\nCache Size: %@", comment: ""), sizeString)
+            String(format: NSLocalizedString("Are you sure you want to clear Violet's cache?\n\nCache Size: %@", comment: ""), sizeString)
         }
         let alertController = UIAlertController(title: makeCacheTitle(NSLocalizedString("Calculating…", comment: "")),
                                                 message: NSLocalizedString("This will remove all temporary files as well as backups for uninstalled apps.", comment: ""),
@@ -1338,9 +1352,9 @@ extension SettingsViewController
 
                         // TODO: MARKETING_VERSION is going to be set anyways so this needs to be fixed for beta
                         if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                            mailViewController.setSubject("SideStore Beta \(version) Feedback")
+                            mailViewController.setSubject("Violet Beta \(version) Feedback")
                         } else {
-                            mailViewController.setSubject("SideStore Beta Feedback")
+                            mailViewController.setSubject("Violet Beta Feedback")
                         }
 
                        self.present(mailViewController, animated: true, completion: nil)
@@ -1392,7 +1406,7 @@ extension SettingsViewController
                     selected: UserDefaults.standard.menuAnisetteURL,
                     onResetAdiPb: { [weak self] in
                         guard let self = self else { return }
-                        ToastView(text: "Cleared adi.pb!", detailText: "You will need to log back into Apple ID in SideStore.")
+                        ToastView(text: "Cleared adi.pb!", detailText: "You will need to log back into Apple ID in Violet.")
                             .show(in: self)
                     }
                 )

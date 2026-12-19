@@ -12,17 +12,15 @@ extension TabBarController
 {
     private enum Tab: Int, CaseIterable
     {
-        case news
+        case myApps
         case sources
         case browse
-        case myApps
         case settings
         
         var identifier: String
         {
             switch self
             {
-            case .news: return "news"
             case .sources: return "sources"
             case .browse: return "browse"
             case .myApps: return "myApps"
@@ -65,7 +63,7 @@ final class TabBarController: UITabBarController
     
     /// Experimental: the system only lets users drag-reorder sidebar rows that live inside a `UITabGroup`
     /// with `allowsReordering`. The cost is that the tab bar layout then shows one "SideStore" tab (with a menu)
-    /// plus Settings, instead of five tabs. Set to false to go back to five flat tabs.
+    /// plus Settings, instead of four tabs. Set to false to go back to four flat tabs.
     private static var usesSidebarTabGroup: Bool { UserDefaults.standard.usesSidebarTabGroup }
     private static let usesUITabs = true
     
@@ -268,8 +266,8 @@ private extension TabBarController
             defaults.set(true, forKey: Self.tabGroupAttemptKey)
             defaults.synchronize()
             
-            // All five tabs, Settings included, are children so every one of them can be dragged in the sidebar.
-            let group = UITabGroup(title: "SideStore",
+            // All four tabs, Settings included, are children so every one of them can be dragged in the sidebar.
+            let group = UITabGroup(title: "Violet",
                                    image: UIImage(systemName: "square.grid.2x2"),
                                    identifier: "group.main",
                                    children: tabs) { [weak self] _ in
@@ -290,7 +288,7 @@ private extension TabBarController
             self.tabs = [group]
             NSSetUncaughtExceptionHandler(previousHandler)
             
-            group.selectedChild = self.firstVisibleTab() ?? tabs[Tab.news.rawValue]
+            group.selectedChild = self.firstVisibleTab() ?? tabs[Tab.myApps.rawValue]
             self.groupActive = true
             self.syncGroupContent()
             self.startGroupSupervision()
@@ -305,8 +303,8 @@ private extension TabBarController
         self.observeBadges(for: tabs)
         self.delegate = self
         
-        // Open on the first tab that isn't hidden, not always News.
-        if !self.groupActive { self.selectedTab = self.firstVisibleTab() ?? tabs[Tab.news.rawValue] }
+        // Open on the first tab that isn't hidden.
+        if !self.groupActive { self.selectedTab = self.firstVisibleTab() ?? tabs[Tab.myApps.rawValue] }
         self.showSidebarOnLaunchIfPossible()
         #endif
     }
@@ -328,7 +326,7 @@ private extension TabBarController
         }.map { $0.element }
     }
     
-    /// First tab (News, Sources, Browse, My Apps, Settings) that is not hidden. Settings can't be hidden, so there is always one.
+    /// First tab (My Apps, Sources, Browse, Settings) that is not hidden. Settings can't be hidden, so there is always one.
     @available(iOS 18.0, *)
     func firstVisibleTab() -> UITab?
     {

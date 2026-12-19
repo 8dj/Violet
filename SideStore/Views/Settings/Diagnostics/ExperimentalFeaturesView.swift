@@ -124,7 +124,7 @@ struct ExperimentalFeaturesView: View {
                     .background(Color.settingsRowBackground)
                     .cornerRadius(14)
                     
-                    Text("Needs a relaunch. On: the sidebar rows can be dragged to reorder, but the tab bar shows a single SideStore group. Off: all tabs show in the tab bar.")
+                    Text("Needs a relaunch. On: the sidebar rows can be dragged to reorder, but the tab bar shows a single Violet group. Off: all tabs show in the tab bar.")
                         .font(.system(size: 13))
                         .foregroundColor(Color.white.opacity(0.6))
                         .padding(.horizontal, 16)

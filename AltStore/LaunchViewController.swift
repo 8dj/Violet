@@ -96,7 +96,7 @@ final class LaunchViewController: UIViewController {
     @MainActor
     func displayError(_ msg: String) {
         debugLog("[SideStore] \(msg)")
-        let alert = UIAlertController(title: "Error launching SideStore", message: msg, preferredStyle: .alert)
+        let alert = UIAlertController(title: "Error launching Violet", message: msg, preferredStyle: .alert)
         self.present(alert, animated: true)
     }
     
@@ -144,7 +144,7 @@ final class LaunchViewController: UIViewController {
                     message: reason,
                     extraActions: [resetAction]
                 )
-            case .missingAppGroup(let reason), .migrationFailed(let reason):
+            case .migrationFailed(let reason):
                 return (
                     title: dbError.errorDescription ?? NSLocalizedString("Database Error", comment: ""),
                     message: reason,
@@ -154,7 +154,7 @@ final class LaunchViewController: UIViewController {
         }
 
         let nsError = error as NSError
-        let title = nsError.userInfo[NSLocalizedFailureErrorKey] as? String ?? NSLocalizedString("Unable to Launch SideStore", comment: "")
+        let title = nsError.userInfo[NSLocalizedFailureErrorKey] as? String ?? NSLocalizedString("Unable to Launch Violet", comment: "")
         let desc = ([nsError.debugDescription] + nsError.underlyingErrors.map { ($0 as NSError).debugDescription }).joined(separator: "\n\n")
         return (title: title, message: desc, extraActions: [])
     }
@@ -225,10 +225,6 @@ final class LaunchViewController: UIViewController {
             
             Task.detached { @MainActor [weak self] in
                 guard let self = self else { return }
-                if AppBootManager.shared.needsPairingPrompt {
-                    await AppBootManager.shared.promptForPairing(on: self)
-                }
-                
                 if AppBootManager.shared.needsSideJITPrompt {
                     SideJITManager.shared.presentJITPrompt(presentingVC: self)
                 }

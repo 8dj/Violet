@@ -704,6 +704,13 @@ public extension StoreApp
         return NSFetchRequest<StoreApp>(entityName: "StoreApp")
     }
     
+    internal func applyVioletBranding() {
+        name = "Violet"
+        developerName = "8dj"
+        localizedDescription = "Sign and manage apps with Violet."
+        iconURL = Self.sideStoreAppIconURL
+    }
+
     private static var sideStoreAppIconURL: URL {
         let iconNames = [
             "AppIcon76x76@2x~ipad",
@@ -730,10 +737,10 @@ public extension StoreApp
         let placeholderChannel = ReleaseTrackType.stable.description
         
         let app = StoreApp(context: context)
-        app.name = "SideStore"
+        app.name = "Violet"
         app.bundleIdentifier = placeholderBundleId
-        app.developerName = "Side Team"
-        app.localizedDescription = "SideStore is an alternative App Store."
+        app.developerName = "8dj"
+        app.localizedDescription = "Violet is an alternative App Store."
         app.iconURL = sideStoreAppIconURL        
         app.screenshotURLs = []
         app.sourceIdentifier = placeholderSourceID

@@ -94,11 +94,6 @@ class MyAppsViewController: UICollectionViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        #if os(iOS)
-        let certificate = UIBarButtonItem(image: UIImage(systemName: "signature"), style: .plain, target: self, action: #selector(showVioletSigner))
-        certificate.accessibilityLabel = "Sign with Certificate"
-        navigationItem.leftBarButtonItems = (navigationItem.leftBarButtonItems ?? []) + [certificate]
-        #endif
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         
         // Allows us to intercept delegate callbacks.
@@ -1611,7 +1606,7 @@ private extension MyAppsViewController
         let appName = installedApp.name
         let title = String(format: NSLocalizedString("Delete “%@”?", comment: ""), appName)
         
-        let message = String(format: NSLocalizedString("This will remove “%@” from SideStore and erase any backup data for this app.", comment: ""), appName)
+        let message = String(format: NSLocalizedString("This will remove “%@” from Violet and erase any backup data for this app.", comment: ""), appName)
         
         let contentVC = DeleteAppAlertViewController()
         
@@ -1690,7 +1685,7 @@ private extension MyAppsViewController
     
     func remove(_ installedApp: InstalledApp)
     {
-        let title = String(format: NSLocalizedString("Remove “%@” from SideStore?", comment: ""), installedApp.name)
+        let title = String(format: NSLocalizedString("Remove “%@” from Violet?", comment: ""), installedApp.name)
         let message: String
         
         if UserDefaults.standard.isLegacyDeactivationSupported
@@ -1725,7 +1720,7 @@ private extension MyAppsViewController
         debugLog("[UI] User clicked 'Back Up' for app: \(installedApp.bundleIdentifier)")
         Task { @MainActor in
             let title = NSLocalizedString("Start Backup?", comment: "")
-            let message = NSLocalizedString("This will replace any previous backups. Please leave SideStore open until the backup is complete.", comment: "")
+            let message = NSLocalizedString("This will replace any previous backups. Please leave Violet open until the backup is complete.", comment: "")
 
             let alertController = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)
             alertController.addAction(.cancel)
@@ -3127,11 +3122,3 @@ extension MyAppsViewController {
         self.resign(installedApp)
     }
 }
-
-#if os(iOS)
-extension MyAppsViewController {
-    @objc private func showVioletSigner() {
-        present(UIHostingController(rootView: VioletSignerView()), animated: true)
-    }
-}
-#endif
