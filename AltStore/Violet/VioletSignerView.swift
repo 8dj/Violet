@@ -37,7 +37,7 @@ struct VioletSignerView: View {
                 } footer: {
                     Text("Choose a P12 and matching mobileprovision files for the app and its extensions. Signing and saving work without pairing.")
                 }
-                Button("Sign App") { sign() }
+                SwiftUI.Button("Sign App") { sign() }
                     .disabled(ipa == nil || key == nil || profiles.isEmpty)
                 if busy { ProgressView(status) }
                 else if !status.isEmpty { Text(status) }
@@ -49,9 +49,14 @@ struct VioletSignerView: View {
                             Text(result.bundle).font(.caption).foregroundColor(.secondary)
                             Text("Expires \(result.expires, style: .relative)").font(.caption)
                         }
-                        Button("Save to Files") { sharing = true }
-                        Button("Install on This Device") { confirm = true }
-                            .disabled(result.bundle == Bundle.main.bundleIdentifier)
+                        SwiftUI.Button("Save to Files") { sharing = true }
+                        if !result.allowsInstallation {
+                            Text("This profile does not allow direct installation. Export the IPA instead.")
+                        } else if result.bundle == Bundle.main.bundleIdentifier {
+                            Text("Use the normal refresh flow to update Violet itself.")
+                        } else {
+                            SwiftUI.Button("Install on This Device") { confirm = true }
+                        }
                     } header: {
                         Text("Signed App")
                     } footer: {
@@ -59,8 +64,8 @@ struct VioletSignerView: View {
                     }
                     .sheet(isPresented: $sharing) { VioletExport(url: result.url) }
                     .alert("Install \(result.name)?", isPresented: $confirm) {
-                        Button("Cancel", role: .cancel) {}
-                        Button("Install") { install(result) }
+                        SwiftUI.Button("Cancel", role: .cancel) {}
+                        SwiftUI.Button("Install") { install(result) }
                     } message: {
                         Text("This can replace an existing app with ID \(result.bundle). Only install apps you trust.")
                     }
@@ -71,7 +76,7 @@ struct VioletSignerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { cleanUp(); dismiss() }.disabled(busy)
+                    SwiftUI.Button("Done") { cleanUp(); dismiss() }.disabled(busy)
                 }
             }
         }
@@ -87,7 +92,7 @@ struct VioletSignerView: View {
     }
 
     private func picker(_ kind: Input, _ title: String, _ icon: String, _ detail: String) -> some View {
-        Button {
+        SwiftUI.Button {
             selection = kind
             picking = true
         } label: {

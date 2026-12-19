@@ -15,9 +15,23 @@ struct VioletSignedApp: Identifiable, Sendable {
     let version: String
     let expires: Date
     let devices: [[String]]
+    let allowsInstallation: Bool
 }
 
 enum VioletSigning {
+    // App Store profiles have neither a device list nor the in-house flag.
+    // This only controls UI eligibility. iOS still verifies the signed profile.
+    private static func supportsInstallation(_ profile: ALTProvisioningProfile) -> Bool {
+        if !profile.deviceIDs.isEmpty { return true }
+        let data = profile.data
+        guard let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.upperBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(
+                from: data.subdata(in: start.lowerBound..<end.upperBound), options: [], format: nil
+              ) as? [String: Any] else { return false }
+        return plist["ProvisionsAllDevices"] as? Bool == true
+    }
+
     static func sign(ipa: URL, p12: Data, password: String, profiles: [Data]) async throws -> VioletSignedApp {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -78,7 +92,8 @@ enum VioletSigning {
         try fm.moveItem(at: output, to: result)
         let expiry = selected.reduce(key.x509.expiryDate) { min($0, $1.expirationDate) }
         return VioletSignedApp(url: result, name: app.name, bundle: app.bundleIdentifier,
-                         version: app.buildVersion, expires: expiry,
-                         devices: selected.map { $0.deviceIDs })
+                               version: app.buildVersion, expires: expiry,
+                               devices: selected.map { $0.deviceIDs },
+                               allowsInstallation: selected.allSatisfy(supportsInstallation))
     }
 }
