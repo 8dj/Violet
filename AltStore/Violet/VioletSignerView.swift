@@ -40,10 +40,10 @@ struct VioletSignerView: View {
                 Section {
                     SwiftUI.Button(stored == nil ? "Save Identity" : "Replace Saved Identity") { save() }
                         .disabled(key == nil || profiles.isEmpty)
-                    if let stored {
-                        Text(stored.label).font(.headline)
-                        Text("Certificate expires \(stored.expires, style: .date)")
-                            .foregroundColor(stored.expires <= Date() ? .red : .secondary)
+                    if let identity = stored {
+                        Text(identity.label).font(.headline)
+                        Text("Certificate expires \(identity.expires, style: .date)")
+                            .foregroundColor(identity.expires <= Date() ? .red : .secondary)
                         SwiftUI.Button("Remove Saved Identity", role: .destructive) { deleting = true }
                             .alert("Remove saved identity?", isPresented: $deleting) {
                                 SwiftUI.Button("Cancel", role: .cancel) {}
