@@ -1,0 +1,30 @@
+name: Publish Violet Beta 2
+on:
+  push:
+    branches: [publish/violet-beta-2]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    if: github.repository == '8dj/Violet'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish build 0701
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 8dj/Violet
+        run: |
+          set -euo pipefail
+          gh run download 50541228205 --name Violet-resign-required
+          echo 'f1ba9f52b27104893071b2ef42a38b8068b719325003916c413669fca10e6188  Violet.ipa' | sha256sum -c -
+          gh release create violet-v0.7.0-beta.2 Violet.ipa \
+            --target b911c47a46085581bebd5b329782b1e9cd2dbc98 --prerelease \
+            --title 'Violet 0.7.0 Beta 2' \
+            --notes 'Build 0701 for iOS 15 and later. Sign Violet.ipa before installation. This beta has passed the build checks and still needs physical device testing.
+
+          - Violet opens on My Apps. News and the automatic launch pairing prompt are removed.
+          - Settings → Certificate Manager supports optional on-device Keychain storage for your P12 and profiles. The password is never saved.
+          - Violet uses a private database when App Group access is unavailable. Widgets and shared backups still require App Group access.
+
+          Local signing and export require matching profiles for each bundle. Direct installation uses pairing and a local VPN.'
