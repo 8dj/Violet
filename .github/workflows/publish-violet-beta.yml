@@ -1,0 +1,26 @@
+name: Publish Violet Beta 1
+on:
+  push:
+    branches: [publish/violet-beta-1]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    if: github.repository == '8dj/Violet'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish the tested build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 8dj/Violet
+        run: |
+          set -euo pipefail
+          gh run download 50535144572 --name Violet-resign-required
+          echo 'bc47dacb0b8d833d5810efca351156cbd6ab3c3f487e2694b9861c6e618454cc  Violet.ipa' | sha256sum -c -
+          gh release create violet-v0.7.0-beta.1 Violet.ipa \
+            --target 5225e7bc2d30832692aee7e62b74b02c3f017902 --prerelease \
+            --title 'Violet 0.7.0 Beta 1' \
+            --notes 'Independent SideStore fork for iOS 15 and later (AGPL-3.0). Sign Violet.ipa before installing. Built in CI and awaiting physical device testing.
+
+          In My Apps, tap the signature icon beside + to sign with a P12 and matching provisioning profiles. Each bundle needs an exact profile. Export works without pairing. Direct installation uses SideStore pairing and VPN.'
