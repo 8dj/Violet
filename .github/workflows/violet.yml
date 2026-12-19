@@ -1,0 +1,37 @@
+name: Build Violet IPA
+on:
+  push:
+    branches: [violet/certificate-signing, develop]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: violet-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Build Violet with SideStore features
+        run: |
+          brew install ldid
+          make -B build
+          make fakesign
+          make ipa
+          mv SideStore.ipa Violet.ipa
+          unzip -tq Violet.ipa
+          unzip -p Violet.ipa Payload/SideStore.app/Info.plist > "$RUNNER_TEMP/info.plist"
+          test "$(plutil -extract CFBundleDisplayName raw "$RUNNER_TEMP/info.plist")" = Violet
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Violet-resign-required
+          path: Violet.ipa
+          if-no-files-found: error

@@ -94,6 +94,11 @@ class MyAppsViewController: UICollectionViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
+        #if os(iOS)
+        let certificate = UIBarButtonItem(image: UIImage(systemName: "signature"), style: .plain, target: self, action: #selector(showVioletSigner))
+        certificate.accessibilityLabel = "Sign with Certificate"
+        navigationItem.leftBarButtonItems = (navigationItem.leftBarButtonItems ?? []) + [certificate]
+        #endif
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.handleDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         
         // Allows us to intercept delegate callbacks.
@@ -3122,3 +3127,11 @@ extension MyAppsViewController {
         self.resign(installedApp)
     }
 }
+
+#if os(iOS)
+extension MyAppsViewController {
+    @objc private func showVioletSigner() {
+        present(UIHostingController(rootView: VioletSignerView()), animated: true)
+    }
+}
+#endif

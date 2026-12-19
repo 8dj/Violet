@@ -1,0 +1,207 @@
+#if os(iOS)
+import SwiftUI
+import UniformTypeIdentifiers
+import SideSign
+
+struct VioletSignerView: View {
+    private enum Input { case ipa, key, profiles }
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection = Input.ipa
+    @State private var picking = false
+    @State private var ipa: URL?
+    @State private var key: Data?
+    @State private var keyName = ""
+    @State private var profiles = [Data]()
+    @State private var profileName = ""
+    @State private var password = ""
+    @State private var signed: VioletSignedApp?
+    @State private var busy = false
+    @State private var sharing = false
+    @State private var confirm = false
+    @State private var failure: String?
+    @State private var status = ""
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section("Application") {
+                    picker(.ipa, "Choose IPA", "square.and.arrow.down", ipa?.lastPathComponent ?? "")
+                }
+                Section {
+                    picker(.key, "Certificate", "person.crop.rectangle", keyName)
+                    SecureField("P12 password", text: $password)
+                    picker(.profiles, "Profiles", "doc.badge.gearshape", profileName)
+                } header: {
+                    Text("Signing identity")
+                } footer: {
+                    Text("Choose a P12 and matching mobileprovision files for the app and its extensions. Signing and saving work without pairing.")
+                }
+                Button("Sign App") { sign() }
+                    .disabled(ipa == nil || key == nil || profiles.isEmpty)
+                if busy { ProgressView(status) }
+                else if !status.isEmpty { Text(status) }
+                if let failure { Text(failure).foregroundColor(.red) }
+                if let result = signed {
+                    Section {
+                        VStack(alignment: .leading) {
+                            Text(result.name).font(.headline)
+                            Text(result.bundle).font(.caption).foregroundColor(.secondary)
+                            Text("Expires \(result.expires, style: .relative)").font(.caption)
+                        }
+                        Button("Save to Files") { sharing = true }
+                        Button("Install on This Device") { confirm = true }
+                            .disabled(result.bundle == Bundle.main.bundleIdentifier)
+                    } header: {
+                        Text("Signed App")
+                    } footer: {
+                        Text("Install uses SideStore pairing and a local VPN. The profile must allow this device. Save a copy before closing.")
+                    }
+                    .sheet(isPresented: $sharing) { VioletExport(url: result.url) }
+                    .alert("Install \(result.name)?", isPresented: $confirm) {
+                        Button("Cancel", role: .cancel) {}
+                        Button("Install") { install(result) }
+                    } message: {
+                        Text("This can replace an existing app with ID \(result.bundle). Only install apps you trust.")
+                    }
+                }
+            }
+            .disabled(busy)
+            .navigationTitle("Certificate Signing")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { cleanUp(); dismiss() }.disabled(busy)
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .interactiveDismissDisabled()
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: selection == .profiles) { result in
+            do {
+                let urls = try result.get()
+                guard !urls.isEmpty else { return }
+                load(urls, as: selection)
+            } catch { failure = error.localizedDescription }
+        }
+    }
+
+    private func picker(_ kind: Input, _ title: String, _ icon: String, _ detail: String) -> some View {
+        Button {
+            selection = kind
+            picking = true
+        } label: {
+            HStack {
+                Label(title, systemImage: icon)
+                Spacer()
+                Text(detail).font(.caption).foregroundColor(.secondary).lineLimit(2)
+            }
+        }
+    }
+
+    private func load(_ urls: [URL], as kind: Input) {
+        run("Reading files…") {
+            let first = urls[0]
+            switch kind {
+            case .ipa:
+                guard first.pathExtension.lowercased() == "ipa" else { throw VioletError("Select an IPA.") }
+                let copy = try await Task.detached {
+                    try Self.read(first) { source in
+                        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        let target = folder.appendingPathComponent(source.lastPathComponent)
+                        try FileManager.default.copyItem(at: source, to: target)
+                        return target
+                    }
+                }.value
+                remove(ipa)
+                ipa = copy
+            case .key:
+                guard ["p12", "pfx"].contains(first.pathExtension.lowercased()) else {
+                    throw VioletError("Select a P12 or PFX file.")
+                }
+                key = try Self.read(first) { try Data(contentsOf: $0) }
+                keyName = first.lastPathComponent
+                password = ""
+            case .profiles:
+                let data = try urls.map { url in
+                    try Self.read(url) { try Data(contentsOf: $0) }
+                }
+                let parsed = try data.map { try ALTProvisioningProfile(data: $0) }
+                profiles = data
+                profileName = parsed.map { $0.bundleIdentifier }.joined(separator: ", ")
+            }
+            remove(signed?.url)
+            signed = nil
+            return ""
+        }
+    }
+
+    nonisolated private static func read<T>(_ url: URL, _ body: (URL) throws -> T) rethrows -> T {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        return try body(url)
+    }
+
+    private func sign() {
+        guard let ipa, let key else { return }
+        run("Signing locally…") {
+            defer { password = "" }
+            remove(signed?.url)
+            signed = nil
+            signed = try await VioletSigning.sign(ipa: ipa, p12: key, password: password, profiles: profiles)
+            return ""
+        }
+    }
+
+    private func install(_ result: VioletSignedApp) {
+        run("Installing…") {
+            #if targetEnvironment(simulator)
+            throw VioletError("Install requires a physical device.")
+            #else
+            guard result.expires > Date() else { throw VioletError("Signing identity expired.") }
+            try await ensureMinimuxerReady()
+            let device = try await fetchUDID(forceLive: true)
+            guard result.devices.allSatisfy({ $0.isEmpty || $0.contains(device) }) else {
+                throw VioletError("A selected profile does not include this device.")
+            }
+            let bytes = try Data(contentsOf: result.url, options: .mappedIfSafe)
+            try await sendIpaAfc(result.bundle, bytes)
+            try await installIPA(result.bundle)
+            return "Installed \(result.name)."
+            #endif
+        }
+    }
+
+    private func run(_ label: String, _ work: @escaping @MainActor () async throws -> String) {
+        busy = true
+        status = label
+        failure = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do { status = try await work() }
+            catch { status = ""; failure = error.localizedDescription }
+        }
+    }
+
+    private func remove(_ url: URL?) {
+        if let url { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    }
+
+    private func cleanUp() {
+        remove(ipa)
+        remove(signed?.url)
+        key = nil
+        password = ""
+        profiles = []
+    }
+}
+
+private struct VioletExport: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+    }
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+}
+#endif
