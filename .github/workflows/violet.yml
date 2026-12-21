@@ -1,7 +1,7 @@
 name: Build Violet IPA
 on:
   push:
-    branches: [violet/certificate-signing, develop]
+    branches: [build/violet-0704]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ipa:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
