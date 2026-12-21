@@ -1221,12 +1221,19 @@ private extension MyAppsViewController
         self.pendingImportURL = nil
         #if os(iOS)
         if VioletSignerView.usesCertificate {
-            guard presentedViewController == nil else {
-                completion(.failure(OperationError.cancelled))
-                return
+            let showSigner = { [weak self] in
+                guard let self, self.presentedViewController == nil else {
+                    completion(.failure(OperationError.cancelled))
+                    return
+                }
+                self.present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true)
+                completion(.success(()))
             }
-            present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true)
-            completion(.success(()))
+            if let alert = presentedViewController as? UIAlertController {
+                alert.dismiss(animated: true, completion: showSigner)
+            } else {
+                showSigner()
+            }
             return
         }
         #endif
@@ -2041,6 +2048,13 @@ private extension MyAppsViewController
 
     private func presentImportDialog(for url: URL)
     {
+        #if os(iOS)
+        // The signer asks before installing. Avoid presenting over a dismissing alert.
+        if VioletSignerView.usesCertificate && url.isFileURL {
+            sideloadApp(at: url) { _ in }
+            return
+        }
+        #endif
         InstallAppDialog.present(
             ipaURL: url,
             from: self,

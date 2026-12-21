@@ -32,6 +32,7 @@ struct VioletSignerView: View {
     @State private var busy = false
     @State private var sharing = false
     @State private var confirm = false
+    @State private var requestInstallation = false
     @State private var pairing = false
     @State private var failure: String?
     @State private var status = ""
@@ -75,7 +76,9 @@ struct VioletSignerView: View {
                 if let failure { Text(failure).foregroundColor(.red) }
                 if signed == nil {
                     Section {
-                        SwiftUI.Button("Sign App") { sign() }
+                        SwiftUI.Button("Sign & Install") { sign(installAfterSigning: true) }
+                            .disabled(ipa == nil || key == nil || profiles.isEmpty)
+                        SwiftUI.Button("Sign for Export") { sign(installAfterSigning: false) }
                             .disabled(ipa == nil || key == nil || profiles.isEmpty)
                     } footer: {
                         Text("Signing checks the app and extension IDs. After signing, save the IPA or install it on a paired device if the profile allows.")
@@ -95,6 +98,15 @@ struct VioletSignerView: View {
                             Text("Use the normal refresh flow to update Violet itself.")
                         } else {
                             SwiftUI.Button("Install on This Device") {
+                                if PairingFileManager.shared.fetchPairingFile() == nil {
+                                    pairing = true
+                                } else {
+                                    confirm = true
+                                }
+                            }
+                            .onAppear {
+                                guard requestInstallation else { return }
+                                requestInstallation = false
                                 if PairingFileManager.shared.fetchPairingFile() == nil {
                                     pairing = true
                                 } else {
@@ -125,6 +137,7 @@ struct VioletSignerView: View {
                 }
             }
             .modifier(VioletFormBackground())
+            .font(.body)
             .disabled(busy)
             .navigationTitle("Certificate Manager")
             .navigationBarTitleDisplayMode(.inline)
@@ -344,12 +357,13 @@ struct VioletSignerView: View {
         }
     }
 
-    private func sign() {
+    private func sign(installAfterSigning: Bool) {
         guard let ipa, let key else { return }
         run("Signing locally…") {
             defer { password = "" }
             remove(signed?.url)
             signed = nil
+            requestInstallation = installAfterSigning
             signed = try await VioletSigning.sign(ipa: ipa, p12: key, password: password, profiles: profiles, bundleID: bundleID.trimmingCharacters(in: .whitespacesAndNewlines), removeExtensions: removeExtensions)
             return ""
         }
