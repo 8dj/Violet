@@ -129,7 +129,8 @@ final class TabBarController: UITabBarController
             Task { @MainActor in
                 try await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let apps = (selectedViewController as? UINavigationController)?.topViewController as? MyAppsViewController else { fatalError("My Apps missing") }
-                apps.sideloadApp(UIBarButtonItem())
+                guard let plus = apps.navigationItem.leftBarButtonItem, let action = plus.action else { fatalError("Missing plus button") }
+                UIApplication.shared.sendAction(action, to: plus.target, from: plus, for: nil)
                 try await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let alert = apps.presentedViewController as? UIAlertController,
                       alert.actions.contains(where: { $0.title == "Sign & Save IPA" }),
