@@ -6,6 +6,7 @@ import SideSign
 struct VioletSignerView: View {
     private enum Input { case ipa, key, profiles }
 
+    var initialIPA: URL? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var selection = Input.ipa
     @State private var picking = false
@@ -19,6 +20,7 @@ struct VioletSignerView: View {
     @State private var busy = false
     @State private var sharing = false
     @State private var confirm = false
+    @State private var pairing = false
     @State private var failure: String?
     @State private var status = ""
     @State private var stored: VioletIdentity?
@@ -85,7 +87,22 @@ struct VioletSignerView: View {
                         } else if result.bundle == Bundle.main.bundleIdentifier {
                             Text("Use the normal refresh flow to update Violet itself.")
                         } else {
-                            SwiftUI.Button("Install on This Device") { confirm = true }
+                            SwiftUI.Button("Install on This Device") {
+                                if PairingFileManager.shared.fetchPairingFile() == nil {
+                                    pairing = true
+                                } else {
+                                    confirm = true
+                                }
+                            }
+                            .sheet(isPresented: $pairing) {
+                                NavigationView {
+                                    PairingFileManagementView().toolbar {
+                                        ToolbarItem(placement: .cancellationAction) {
+                                            SwiftUI.Button("Done") { pairing = false }
+                                        }
+                                    }
+                                }.navigationViewStyle(.stack)
+                            }
                         }
                     } header: {
                         Text("Signed App")
@@ -115,6 +132,7 @@ struct VioletSignerView: View {
         .onAppear {
             guard !loaded else { return }
             loaded = true
+            if let initialIPA { load([initialIPA], as: .ipa) }
             do {
                 if let identity = try VioletIdentity.load() {
                     let parsed = try identity.profiles.map { try ALTProvisioningProfile(data: $0) }
@@ -221,7 +239,7 @@ struct VioletSignerView: View {
             throw VioletError("Install requires a physical device.")
             #else
             guard result.expires > Date() else { throw VioletError("Signing identity expired.") }
-            guard !AppBootManager.shared.needsPairingPrompt else {
+            guard PairingFileManager.shared.fetchPairingFile() != nil else {
                 throw VioletError("To install, open Settings → Pairing File Management and connect your local VPN. You can save the signed IPA without pairing.")
             }
             try await ensureMinimuxerReady()

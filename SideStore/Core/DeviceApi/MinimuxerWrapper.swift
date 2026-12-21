@@ -210,6 +210,13 @@ public func ensureMinimuxerReady() async throws {
             reason: "WireGuard VPN is not supported with Cellular Refresh because iOS pauses the WireGuard tunnel when cellular data is toggled off."
         )
     }
+    // Settings can import the first pairing file after boot skipped startup.
+    #if !targetEnvironment(simulator)
+    if minimuxerPairingProtocol() == .unknown,
+       let file = PairingFileManager.shared.fetchPairingFile() {
+        try await AppBootManager.shared.startMinimuxer(pairingFile: file)
+    }
+    #endif
     if !CellularRefreshManager.shared.isEnabled {
         try await withRemotePairingRetry {
             if case .failure(let error) = await isMinimuxerReady() {

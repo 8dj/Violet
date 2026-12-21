@@ -49,7 +49,7 @@ extension SettingsViewController
             var c: [AppRefreshRow] = [.backgroundRefresh, .noIdleTimeout, .addToSiri]
 
             // conditional entries go at the last to preserve ordering
-            if UserDefaults.standard.isCowExploitSupported || !ProcessInfo().sparseRestorePatched
+            if UserDefaults.standard.isCowExploitSupported || !ProcessInfo.processInfo.sparseRestorePatched
             {
                 c.append(.disableAppLimit)
             }
@@ -123,7 +123,8 @@ final class SettingsViewController: UITableViewController
     private var accountStatus: AccountVerificationRow.Status = .completed
     private var accountVerificationTask: Task<Void, Never>?
     
-    private var prototypeHeaderFooterView: SettingsHeaderFooterView!
+    private var prototypeHeaderFooterView: SettingsHeaderFooterView?
+    private var advancedRows = AdvancedSettingsRow.allCases
     private var appliedHorizontalMargins = [CGFloat]()
     private var pendingPositionSnapshot: ViewPositionSnapshot?
     private var lastSnapshotLeftInset: CGFloat = 0
@@ -306,6 +307,11 @@ final class SettingsViewController: UITableViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
+
+        // Installing the certificate header can synchronously request section heights.
+        let nib = UINib(nibName: "SettingsHeaderFooterView", bundle: nil)
+        tableView.register(nib, forHeaderFooterViewReuseIdentifier: "HeaderFooterView")
+        prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil).first as? SettingsHeaderFooterView
         
         #if !os(tvOS)
         let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 72))
@@ -331,11 +337,6 @@ final class SettingsViewController: UITableViewController
             navigationController?.navigationBar.scrollEdgeAppearance = appearance       // required for iOS 26, maybe enforce it in storyboard?
         }
         #endif 
-        let nib = UINib(nibName: "SettingsHeaderFooterView", bundle: nil)
-        self.prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil)[0] as? SettingsHeaderFooterView
-        
-        self.tableView.register(nib, forHeaderFooterViewReuseIdentifier: "HeaderFooterView")
-        
         let debugModeGestureRecognizer = UISwipeGestureRecognizer(target: self, action: #selector(SettingsViewController.handleDebugModeGesture(_:)))
         debugModeGestureRecognizer.delegate = self
         debugModeGestureRecognizer.direction = .up
@@ -355,7 +356,6 @@ final class SettingsViewController: UITableViewController
         
         self.tableView.contentInset.bottom = 40
         
-        self.update()
         
         #if !os(tvOS)
         if let appearance = self.tabBarController?.tabBar.standardAppearance
@@ -368,7 +368,7 @@ final class SettingsViewController: UITableViewController
         // We can only configure the contentMode for a button's background image from Interface Builder.
         // This works, but it means buttons don't visually highlight because there's no foreground image.
         // As a workaround, we manually set the foreground image + contentMode here.
-        for button in [self.mastodonButton!, self.threadsButton!, self.twitterButton!, self.githubButton!]
+        for button in [mastodonButton, threadsButton, twitterButton, githubButton].compactMap({ $0 })
         {
             // Get the assigned image from Interface Builder.
             let image = button.configuration?.background.image
@@ -518,7 +518,6 @@ private extension SettingsViewController
                 self.accountVerificationTask?.cancel()
                 self.accountVerificationTask = nil
                 self.accountStatus = .completed
-                self.updateAccountCardRowStyles()
             }
             self.tableView.reloadData()
         }
@@ -543,6 +542,7 @@ private extension SettingsViewController
 
         if self.isViewLoaded
         {
+            advancedRows = AdvancedSettingsRow.allCases
             self.tableView.reloadData()
         }
     }
@@ -568,7 +568,7 @@ private extension SettingsViewController
     
     private func updateAccountCardRowStyles()
     {
-        guard self.isViewLoaded else { return }
+        guard isViewLoaded, activeTeam != nil, tableView.numberOfRows(inSection: Section.account.rawValue) > 2 else { return }
         let typeIndexPath = IndexPath(row: 2, section: Section.account.rawValue)
         if let typeCell = self.tableView.cellForRow(at: typeIndexPath) as? InsetGroupTableViewCell {
             typeCell.style = (self.accountStatus == .completed) ? .bottom : .middle
@@ -795,7 +795,7 @@ private extension SettingsViewController
     }
     
     @IBAction func toggleDisableAppLimit(_ sender: UISwitch) {
-        if UserDefaults.standard.isCowExploitSupported || !ProcessInfo().sparseRestorePatched {
+        if UserDefaults.standard.isCowExploitSupported || !ProcessInfo.processInfo.sparseRestorePatched {
             // accept state change only when valid
             UserDefaults.standard.isAppLimitDisabled = sender.isOn
             
@@ -1069,7 +1069,7 @@ extension SettingsViewController
         }
         let effectiveIndexPath: IndexPath
         if Section.allCases[indexPath.section] == .advancedSettings {
-            let row = AdvancedSettingsRow.allCases[indexPath.row]
+            let row = advancedRows[indexPath.row]
             effectiveIndexPath = IndexPath(row: row.rawValue, section: indexPath.section)
         } else {
             effectiveIndexPath = indexPath
@@ -1098,7 +1098,7 @@ extension SettingsViewController
         }
         let effectiveIndexPath: IndexPath
         if Section.allCases[indexPath.section] == .advancedSettings {
-            let row = AdvancedSettingsRow.allCases[indexPath.row]
+            let row = advancedRows[indexPath.row]
             effectiveIndexPath = IndexPath(row: row.rawValue, section: indexPath.section)
         } else {
             effectiveIndexPath = indexPath
@@ -1115,7 +1115,7 @@ extension SettingsViewController
         case .signIn: return (self.activeTeam == nil) ? 1 : 0
         case .account: return (self.activeTeam == nil) ? 0 : (self.accountStatus == .completed ? 3 : 4)
         case .appRefresh: return AppRefreshRow.allCases.count
-        case .advancedSettings: return AdvancedSettingsRow.allCases.count
+        case .advancedSettings: return advancedRows.count
         default: return super.tableView(tableView, numberOfRowsInSection: section.rawValue)
         }
     }
@@ -1132,7 +1132,7 @@ extension SettingsViewController
         
         let effectiveIndexPath: IndexPath
         if Section.allCases[indexPath.section] == .advancedSettings {
-            let row = AdvancedSettingsRow.allCases[indexPath.row]
+            let row = advancedRows[indexPath.row]
             effectiveIndexPath = IndexPath(row: row.rawValue, section: indexPath.section)
         } else {
             effectiveIndexPath = indexPath
@@ -1148,24 +1148,12 @@ extension SettingsViewController
         }
         
 
-        if AppRefreshRow.AllCases().count == 1
-        {
-            if let cell = cell as? InsetGroupTableViewCell,
-               indexPath.section == Section.appRefresh.rawValue,
-               indexPath.row == AppRefreshRow.backgroundRefresh.rawValue
-            {
-                cell.style = .single
-            }
-        }
-        
         if let cell = cell as? InsetGroupTableViewCell,
-               indexPath.section == Section.appRefresh.rawValue,
-               indexPath.row == AppRefreshRow.allCases.count-1      // last row
-        {
-            cell.setValue(3, forKey: "style")
+           indexPath.section == Section.appRefresh.rawValue,
+           indexPath.row == AppRefreshRow.allCases.count - 1 {
+            cell.style = indexPath.row == 0 ? .single : .bottom
         }
-        
-        
+
         return cell
     }
     
@@ -1178,7 +1166,7 @@ extension SettingsViewController
         case .signIn where self.activeTeam != nil: return nil
         case .account where self.activeTeam == nil: return nil
         case .signIn, .account, .patreon, .display, .appRefresh, .techyThings, .credits, .advancedSettings, .betaTesting, .diagnostics /* ,.macDirtyCow */:
-            let headerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as! SettingsHeaderFooterView
+            guard let headerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as? SettingsHeaderFooterView else { return nil }
             self.prepare(headerView, for: section, isHeader: true)
             return headerView
             
@@ -1195,7 +1183,7 @@ extension SettingsViewController
         case .signIn where self.activeTeam != nil: return nil
         // case .signIn, .patreon, .display, .appRefresh, .techyThings, .macDirtyCow:
         case .signIn, .patreon, .display, .appRefresh, .techyThings, .betaTesting:
-            let footerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as! SettingsHeaderFooterView
+            guard let footerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "HeaderFooterView") as? SettingsHeaderFooterView else { return nil }
             self.prepare(footerView, for: section, isHeader: false)
             return footerView
             
@@ -1212,7 +1200,8 @@ extension SettingsViewController
         case .signIn where self.activeTeam != nil: return 1.0
         case .account where self.activeTeam == nil: return 1.0
         case .signIn, .account, .patreon, .display, .appRefresh, .techyThings, .credits, .advancedSettings, .betaTesting, .diagnostics:
-            let height = self.preferredHeight(for: self.prototypeHeaderFooterView, in: section, isHeader: true)
+            guard let prototypeHeaderFooterView else { return UITableView.automaticDimension }
+            let height = self.preferredHeight(for: prototypeHeaderFooterView, in: section, isHeader: true)
             return height
             
         case .instructions: return 0.0
@@ -1229,7 +1218,8 @@ extension SettingsViewController
         case .account where self.activeTeam == nil: return 1.0            
         // case .signIn, .patreon, .display, .appRefresh, .techyThings, .macDirtyCow:
         case .signIn, .patreon, .display, .appRefresh, .techyThings, .betaTesting:
-            let height = self.preferredHeight(for: self.prototypeHeaderFooterView, in: section, isHeader: false)
+            guard let prototypeHeaderFooterView else { return UITableView.automaticDimension }
+            let height = self.preferredHeight(for: prototypeHeaderFooterView, in: section, isHeader: false)
             return height
             
         case .account, .credits, .advancedSettings, .instructions, .diagnostics: return 0.0
@@ -1326,7 +1316,7 @@ extension SettingsViewController
             }
             
         case .advancedSettings:
-            let row = AdvancedSettingsRow.allCases[indexPath.row]
+            let row = advancedRows[indexPath.row]
             switch row
             {
             case .sendFeedback:

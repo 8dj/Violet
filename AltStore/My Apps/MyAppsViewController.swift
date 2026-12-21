@@ -1057,6 +1057,30 @@ private extension MyAppsViewController
         self.refresh(installedApp)
     }
     
+    // Offer a local workflow before starting any device operation or progress UI.
+    private func canStartDeviceOperation(ipa: URL? = nil) -> Bool {
+        #if os(iOS)
+        guard PairingFileManager.shared.fetchPairingFile() == nil else { return true }
+        guard presentedViewController == nil else { return false }
+        let alert = UIAlertController(title: "Choose how to continue",
+            message: "Sign and save an IPA with your certificate. Installing or refreshing on this device requires a pairing file and a device connection.",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Sign & Save IPA", style: .default) { [weak self] _ in
+            let signer = VioletSignerView(initialIPA: ipa)
+            self?.present(UIHostingController(rootView: signer), animated: true)
+        })
+        alert.addAction(UIAlertAction(title: "Set Up Pairing", style: .default) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in await AppBootManager.shared.promptForPairing(on: self) }
+        })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(alert, animated: true)
+        return false
+        #else
+        return true
+        #endif
+    }
+
     @IBAction func refreshAllApps(_ sender: UIBarButtonItem)
     {
         Task { @MainActor in
@@ -1081,6 +1105,7 @@ private extension MyAppsViewController
                 return
             }
             
+            guard canStartDeviceOperation() else { return }
             self.isRefreshingAllApps = true
             if let activeAppsHeader = self.collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: Section.activeApps.rawValue)) as? InstalledAppsCollectionHeaderView {
                 activeAppsHeader.button.isIndicatingActivity = true
@@ -1123,6 +1148,7 @@ private extension MyAppsViewController
             return
         }
         
+        guard canStartDeviceOperation() else { return }
         let progress = AppManager.shared.update(installedApp, presentingViewController: self) { (result) in
             DispatchQueue.main.async {
                 switch result
@@ -1152,6 +1178,7 @@ private extension MyAppsViewController
     
     @IBAction func sideloadApp(_ sender: UIBarButtonItem)
     {
+        guard canStartDeviceOperation() else { return }
         InstallAppDialog.presentSourceSelection(
             from: self,
             barButtonItem: sender,
@@ -1198,6 +1225,10 @@ private extension MyAppsViewController
     func sideloadApp(at url: URL, completion: @escaping (Result<Void, Error>) -> Void)
     {
         self.pendingImportURL = nil
+        guard canStartDeviceOperation(ipa: url.isFileURL ? url : nil) else {
+            completion(.failure(OperationError.cancelled))
+            return
+        }
         self.navigationItem.leftBarButtonItem?.isIndicatingActivity = true
         
         let group = AppManager.shared.install(.url(url), presentingViewController: self) { [weak self] result in
@@ -1358,6 +1389,7 @@ private extension MyAppsViewController
             let previousProgress = AppManager.shared.refreshProgress(for: installedApp)
             guard previousProgress == nil else { return }
             
+            guard canStartDeviceOperation() else { return }
             self.refresh([installedApp]) { (results) in
                 // If an error occured, reload the section so the progress bar is no longer visible.
                 if results.values.contains(where: { $0.error != nil })
