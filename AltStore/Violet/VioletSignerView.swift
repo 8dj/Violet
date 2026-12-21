@@ -4,12 +4,16 @@ import UniformTypeIdentifiers
 import SideSign
 
 struct VioletSignerView: View {
-    private enum Input { case ipa, key, profiles }
+    private enum Input: String, Identifiable {
+        case ipa, key, profiles, additional
+        var id: String { rawValue }
+    }
 
     var initialIPA: URL? = nil
     @Environment(\.dismiss) private var dismiss
-    @State private var selection = Input.ipa
-    @State private var picking = false
+    @State private var selection: Input?
+    @State private var draft = false
+    @State private var canEdit = false
     @State private var ipa: URL?
     @State private var key: Data?
     @State private var keyName = ""
@@ -30,50 +34,20 @@ struct VioletSignerView: View {
     var body: some View {
         NavigationView {
             Form {
+                identitySection.disabled(!canEdit)
+                if busy { ProgressView(status) }
+                else if !status.isEmpty { Text(status) }
+                if let failure { Text(failure).foregroundColor(.red) }
                 Section {
-                    picker(.key, "Certificate", "person.crop.rectangle", keyName)
-                    SecureField("P12 password", text: $password)
-                    picker(.profiles, "Profiles", "doc.badge.gearshape", profileName)
-                } header: {
-                    Text("Violet signing identity")
-                } footer: {
-                    Text("Choose a P12 and matching mobileprovision files for the app and its extensions. Signing and saving work without pairing.")
-                }
-                Section {
-                    SwiftUI.Button(stored == nil ? "Save Identity" : "Replace Saved Identity") { save() }
-                        .disabled(key == nil || profiles.isEmpty)
-                    if let identity = stored {
-                        Text(identity.label).font(.headline)
-                        Text("Certificate expires \(identity.expires, style: .date)")
-                            .foregroundColor(identity.expires <= Date() ? .red : .secondary)
-                        SwiftUI.Button("Remove Saved Identity", role: .destructive) { deleting = true }
-                            .alert("Remove saved identity?", isPresented: $deleting) {
-                                SwiftUI.Button("Cancel", role: .cancel) {}
-                                SwiftUI.Button("Remove", role: .destructive) {
-                                    run("Removing…") {
-                                        try VioletIdentity.forget()
-                                        stored = nil
-                                        key = nil
-                                        keyName = ""
-                                        profiles = []
-                                        profileName = ""
-                                        password = ""
-                                        return "Saved identity removed."
-                                    }
-                                }
-                            }
+                    NavigationLink(destination: PairingFileManagementView()) {
+                        Label("Pairing File Management", systemImage: "iphone.radiowaves.left.and.right")
                     }
-                } footer: {
-                    Text("Optional. Save the P12 and profiles in this device’s Keychain. Your password is never saved.")
                 }
                 Section("Application") {
                     picker(.ipa, "Choose IPA", "square.and.arrow.down", ipa?.lastPathComponent ?? "")
                 }
                 SwiftUI.Button("Sign App") { sign() }
                     .disabled(ipa == nil || key == nil || profiles.isEmpty)
-                if busy { ProgressView(status) }
-                else if !status.isEmpty { Text(status) }
-                if let failure { Text(failure).foregroundColor(.red) }
                 if let result = signed {
                     Section {
                         VStack(alignment: .leading) {
@@ -95,13 +69,7 @@ struct VioletSignerView: View {
                                 }
                             }
                             .sheet(isPresented: $pairing) {
-                                NavigationView {
-                                    PairingFileManagementView().toolbar {
-                                        ToolbarItem(placement: .cancellationAction) {
-                                            SwiftUI.Button("Done") { pairing = false }
-                                        }
-                                    }
-                                }.navigationViewStyle(.stack)
+                                VioletPairingSheet()
                             }
                         }
                     } header: {
@@ -132,31 +100,91 @@ struct VioletSignerView: View {
         .onAppear {
             guard !loaded else { return }
             loaded = true
-            if let initialIPA { load([initialIPA], as: .ipa) }
             do {
-                if let identity = try VioletIdentity.load() {
-                    let parsed = try identity.profiles.map { try ALTProvisioningProfile(data: $0) }
-                    stored = identity
-                    key = identity.key
-                    keyName = identity.label
-                    profiles = identity.profiles
-                    profileName = parsed.map { $0.bundleIdentifier }.joined(separator: ", ")
+                let vault = try VioletIdentity.load()
+                stored = vault.saved
+                try showFiles(vault.draft, saved: vault.saved)
+                canEdit = true
+            } catch { failure = error.localizedDescription }
+            if canEdit, let initialIPA { load([initialIPA], as: .ipa) }
+        }
+        .sheet(item: $selection) { input in
+            VioletFilePicker { urls in
+                selection = nil
+                if !urls.isEmpty { load(urls, as: input) }
+            }
+        }
+    }
+
+    @ViewBuilder private var identitySection: some View {
+        Section {
+            picker(.key, "Certificate", "person.crop.rectangle", keyName)
+            SecureField("P12 password", text: $password)
+                .textInputAutocapitalization(.never).disableAutocorrection(true)
+            picker(.profiles, "Profile", "doc.badge.gearshape", profileName)
+            if !profiles.isEmpty {
+                picker(.additional, "Add Extension Profile", "plus", "")
+            }
+        } header: {
+            Text("Violet signing identity")
+        } footer: {
+            Text("Violet saves selected files in this device’s Keychain. Your password is never saved. Choose a P12 or PFX and a matching mobileprovision file.")
+        }
+        Section {
+            if draft {
+                Label("Files saved · Verification pending", systemImage: "clock")
+                if key == nil { Text("Choose a certificate to continue.") }
+                else if profiles.isEmpty { Text("Choose a provisioning profile to continue.") }
+                else { Text("Enter the P12 password, then verify the identity.") }
+            } else if let identity = stored {
+                Label("Verified identity saved", systemImage: "checkmark.seal.fill")
+                Text("Certificate expires \(identity.expires, style: .date)")
+                    .foregroundColor(identity.expires <= Date() ? .red : .secondary)
+            }
+            SwiftUI.Button(stored == nil ? "Verify & Save Identity" : (draft ? "Verify & Replace Identity" : "Verify Identity")) { save() }
+                .disabled(key == nil || profiles.isEmpty)
+            if draft, let stored {
+                SwiftUI.Button("Restore Previous Identity") {
+                    run("Restoring…") {
+                        try VioletIdentity.write(.init(saved: stored))
+                        try showFiles(nil, saved: stored)
+                        return "Previous identity restored."
+                    }
                 }
-            } catch { failure = error.localizedDescription }
+            }
+            if stored != nil || draft {
+                SwiftUI.Button("Remove Signing Files", role: .destructive) { deleting = true }
+                    .alert("Remove the saved identity and pending files?", isPresented: $deleting) {
+                        SwiftUI.Button("Cancel", role: .cancel) {}
+                        SwiftUI.Button("Remove", role: .destructive) {
+                            run("Removing…") {
+                                try VioletIdentity.forget()
+                                stored = nil
+                                try showFiles(nil, saved: nil)
+                                return "Signing files removed."
+                            }
+                        }
+                    }
+            }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: selection == .profiles) { result in
-            do {
-                let urls = try result.get()
-                guard !urls.isEmpty else { return }
-                load(urls, as: selection)
-            } catch { failure = error.localizedDescription }
-        }
+    }
+
+    private func showFiles(_ pending: VioletIdentity.Draft?, saved: VioletIdentity?) throws {
+        let input = pending ?? VioletIdentity.Draft(key: saved?.key, profiles: saved?.profiles ?? [])
+        let names = try input.profiles.map { try ALTProvisioningProfile(data: $0).bundleIdentifier }
+        key = input.key
+        keyName = input.key == nil ? "" : "P12 imported"
+        profiles = input.profiles
+        profileName = names.joined(separator: ", ")
+        password = ""
+        draft = pending != nil
+        remove(signed?.url)
+        signed = nil
     }
 
     private func picker(_ kind: Input, _ title: String, _ icon: String, _ detail: String) -> some View {
         SwiftUI.Button {
             selection = kind
-            picking = true
         } label: {
             HStack {
                 Label(title, systemImage: icon)
@@ -183,20 +211,34 @@ struct VioletSignerView: View {
                 }.value
                 remove(ipa)
                 ipa = copy
-            case .key:
-                guard ["p12", "pfx"].contains(first.pathExtension.lowercased()) else {
-                    throw VioletError("Select a P12 or PFX file.")
+            case .key, .profiles, .additional:
+                var next = VioletIdentity.Draft(key: key, profiles: profiles)
+                let bytes = try Self.read(first) { url -> Data in
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard size > 0, size <= 8 * 1024 * 1024 else { throw VioletError("Choose a nonempty signing file under 8 MB.") }
+                    return try Data(contentsOf: url)
                 }
-                key = try Self.read(first) { try Data(contentsOf: $0) }
-                keyName = first.lastPathComponent
-                password = ""
-            case .profiles:
-                let data = try urls.map { url in
-                    try Self.read(url) { try Data(contentsOf: $0) }
+                if kind == .key {
+                    guard ["p12", "pfx"].contains(first.pathExtension.lowercased()), bytes.first == 0x30 else {
+                        throw VioletError("Select a P12 or PFX containing a private key.")
+                    }
+                    next.key = bytes
+                } else {
+                    guard let profile = try? ALTProvisioningProfile(data: bytes) else {
+                        throw VioletError("Choose an Apple .mobileprovision file, not a configuration or pairing file.")
+                    }
+                    guard profile.creationDate <= Date(), profile.expirationDate > Date() else {
+                        throw VioletError("This profile is expired or not yet valid.")
+                    }
+                    if kind == .additional {
+                        if !next.profiles.contains(bytes) { next.profiles.append(bytes) }
+                    } else { next.profiles = [bytes] }
                 }
-                let parsed = try data.map { try ALTProvisioningProfile(data: $0) }
-                profiles = data
-                profileName = parsed.map { $0.bundleIdentifier }.joined(separator: ", ")
+                let secret = password
+                try VioletIdentity.write(.init(saved: stored, draft: next))
+                try showFiles(next, saved: stored)
+                if kind != .key { password = secret }
+                return kind == .key ? "Certificate file imported." : "Provisioning profile imported."
             }
             remove(signed?.url)
             signed = nil
@@ -218,6 +260,7 @@ struct VioletSignerView: View {
             stored = try await Task.detached {
                 try VioletIdentity.save(key: key, password: secret, profiles: data)
             }.value
+            draft = false
             return "Identity saved on this device."
         }
     }
@@ -276,6 +319,30 @@ struct VioletSignerView: View {
         key = nil
         password = ""
         profiles = []
+    }
+}
+
+// Bind the picker to one immutable input. Import a private copy while Files
+// still owns the provider URL, including for iCloud and third-party providers.
+private struct VioletFilePicker: UIViewControllerRepresentable {
+    let completion: ([URL]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(completion) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let controller = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        controller.allowsMultipleSelection = false
+        controller.delegate = context.coordinator
+        return controller
+    }
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let completion: ([URL]) -> Void
+        init(_ completion: @escaping ([URL]) -> Void) { self.completion = completion }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { completion([]) }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            completion(urls)
+        }
     }
 }
 

@@ -314,7 +314,7 @@ final class SettingsViewController: UITableViewController
         prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil).first as? SettingsHeaderFooterView
         
         #if !os(tvOS)
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 72))
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 132))
         var config = UIButton.Configuration.tinted()
         config.title = "Certificate Manager"
         config.image = UIImage(systemName: "signature")
@@ -323,9 +323,17 @@ final class SettingsViewController: UITableViewController
         let manager = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             self?.present(UIHostingController(rootView: VioletSignerView()), animated: true)
         })
-        manager.frame = header.bounds.insetBy(dx: 18, dy: 10)
-        manager.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        manager.frame = CGRect(x: 18, y: 10, width: max(0, header.bounds.width - 36), height: 52)
+        manager.autoresizingMask = [.flexibleWidth]
         header.addSubview(manager)
+        config.title = "Pairing File Management"
+        config.image = UIImage(systemName: "iphone.radiowaves.left.and.right")
+        let pairing = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            self?.present(UIHostingController(rootView: VioletPairingSheet()), animated: true)
+        })
+        pairing.frame = manager.frame.offsetBy(dx: 0, dy: 60)
+        pairing.autoresizingMask = [.flexibleWidth]
+        header.addSubview(pairing)
         tableView.tableHeaderView = header
 
         // --- iOS 26 fix ---

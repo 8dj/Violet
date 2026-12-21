@@ -21,6 +21,17 @@ struct PairingFileManagementView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                #if os(iOS)
+                if #available(iOS 27.0, *) {
+                    NavigationLink(destination: VioletSettingsPairing()) {
+                        Label("Pair This Device in Settings", systemImage: "iphone.radiowaves.left.and.right")
+                            .frame(maxWidth: .infinity).padding(.vertical, 8)
+                    }.buttonStyle(.borderedProminent)
+                } else {
+                    Text("Pairing through Apple Settings requires iOS 27 or later. Import a pairing file for this device below.")
+                        .font(.footnote).foregroundColor(.secondary)
+                }
+                #endif
                 activeProtocolSection
                 pairingFilesSection
                 pairingMethodsSection
@@ -569,3 +580,203 @@ struct PairingFileManagementView: View {
         return formatter.string(from: date)
     }
 }
+
+#if os(iOS)
+import UserNotifications
+
+struct VioletPairingSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            PairingFileManagementView().toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    SwiftUI.Button("Done") { dismiss() }
+                }
+            }
+        }.navigationViewStyle(.stack)
+    }
+}
+
+private struct VioletSettingsPairing: View {
+    @StateObject private var session = VioletPairingSession()
+    @State private var notify = false
+    @State private var confirm = false
+
+    var body: some View {
+        Form {
+            Section("Pair this iPhone or iPad") {
+                Text("1. Join a trusted Wi-Fi network. Start pairing here and allow local network access.")
+                Text("2. Open Apple Settings → Privacy & Security → Developer Mode. Scroll down and tap Pair with Violet.")
+                Text("3. Enter the code from Violet in Settings, then return here to save the pairing file.")
+            }
+            Section {
+                if let pin = session.pin {
+                    Text(pin).font(.largeTitle.monospacedDigit()).privacySensitive()
+                }
+                Text(session.message)
+                if session.running {
+                    SwiftUI.Button("Stop Pairing", role: .destructive) { session.stop() }
+                } else if session.ready {
+                    SwiftUI.Button("Save & Use Pairing File") { confirm = true }
+                        .alert("Use this pairing file?", isPresented: $confirm) {
+                            SwiftUI.Button("Save & Use") { session.save() }
+                            SwiftUI.Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("Only continue if you entered the code on this device. This replaces any previous Remote Pairing file.")
+                        }
+                    SwiftUI.Button("Discard", role: .destructive) { session.stop() }
+                } else if !session.saving {
+                    Toggle("Show code in a notification", isOn: $notify)
+                    SwiftUI.Button("Start Pairing") { session.start(notify: notify) }
+                }
+            } footer: {
+                Text("Notifications can show the code on your lock screen. With notifications off, switch back to Violet to see it. Keep this code private.")
+            }
+        }
+        .navigationTitle("Pair with Violet")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { session.stop() }
+    }
+}
+
+@MainActor
+private final class VioletPairingSession: ObservableObject {
+    @Published var message = "Ready to pair. Keep this screen open while switching apps."
+    @Published var pin: String?
+    @Published var running = false
+    @Published var ready = false
+    @Published var saving = false
+    private var taskID = UIBackgroundTaskIdentifier.invalid
+    private var token: UUID?
+    private var pending: String?
+    private var timeout: Task<Void, Never>?
+    private let noticeID = "Violet.PairingCode"
+
+    func start(notify: Bool) {
+        guard !running, !saving, !ready else { return }
+        let id = UUID()
+        token = id
+        running = true
+        message = "Preparing pairing…"
+        Task {
+            var allowed = false
+            if notify {
+                allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) == true
+            }
+            guard token == id else { return }
+            advertise(id, notify: allowed)
+        }
+    }
+
+    private func advertise(_ id: UUID, notify: Bool) {
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString + ".plist")
+        message = "Starting Violet on your local network…"
+        taskID = UIApplication.shared.beginBackgroundTask(withName: "Violet pairing") { [weak self] in
+            Task { @MainActor in self?.expire(id) }
+        }
+        timeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000_000)
+            if !Task.isCancelled { self?.expire(id) }
+        }
+        wirelessPairing.onReadyToPair = { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, self.token == id else { return }
+                self.message = notify ? "Open Developer Mode in Settings now. Watch for a code notification." : "Open Developer Mode in Settings now. Switch back here for the code."
+            }
+        }
+        wirelessPairing.onPinReceived = { [weak self] code in
+            Task { @MainActor in
+                guard let self, self.token == id else { return }
+                self.pin = code
+                self.message = "Enter this code in Apple Settings."
+                guard notify else { return }
+                let notice = UNMutableNotificationContent()
+                notice.title = "Violet pairing code"
+                notice.body = code
+                let center = UNUserNotificationCenter.current()
+                try? await center.add(UNNotificationRequest(identifier: self.noticeID, content: notice, trigger: nil))
+                if self.token != id { self.clearCode() }
+            }
+        }
+        wirelessPairing.start(outPath: output.path) { [weak self] result in
+            Task { @MainActor in
+                defer { try? FileManager.default.removeItem(at: output) }
+                guard let self, self.token == id else { return }
+                self.finish()
+                do {
+                    _ = try result.get()
+                    let (contents, parsed) = try PairingFileManager.shared.inspectPairingFile(from: output)
+                    guard parsed.mode == .rppairing else { throw VioletError("Unexpected pairing format.") }
+                    self.pending = contents
+                    self.ready = true
+                    self.message = "Pairing completed. Save the file to use it in Violet."
+                } catch {
+                    self.message = "Pairing failed. Check Wi-Fi and Local Network access. " + error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func save() {
+        guard let pending, ready, !saving else { return }
+        let files = PairingFileManager.shared
+        do {
+            try files.savePairingFile(contents: pending, preferred: .rppairing)
+            files.preferredProtocol = .rppairing
+            files.persistedActiveProtocol = .rppairing
+            self.pending = nil
+            ready = false
+            saving = true
+            message = "Pairing file saved. Connecting…"
+            Task {
+                defer { saving = false }
+                do {
+                    try await minimuxerSwitchPairingProtocol(to: .rppairing)
+                    try await ensureMinimuxerReady()
+                    message = "Pairing file saved and connected."
+                } catch {
+                    message = "Pairing file saved. Check the local VPN before installing. " + error.localizedDescription
+                }
+            }
+        } catch { message = "Could not save pairing file. " + error.localizedDescription }
+    }
+
+    private func clearCode() {
+        pin = nil
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [noticeID])
+        center.removeDeliveredNotifications(withIdentifiers: [noticeID])
+    }
+
+    private func finish() {
+        token = nil
+        running = false
+        timeout?.cancel()
+        timeout = nil
+        clearCode()
+        wirelessPairing.onReadyToPair = nil
+        wirelessPairing.onPinReceived = nil
+        if taskID != .invalid {
+            UIApplication.shared.endBackgroundTask(taskID)
+            taskID = .invalid
+        }
+    }
+
+    private func expire(_ id: UUID) {
+        guard token == id else { return }
+        stop()
+        message = "Pairing timed out. Start again and switch to Settings promptly."
+    }
+
+    func stop() {
+        if running {
+            finish()
+            wirelessPairing.stop()
+        }
+        pending = nil
+        ready = false
+        message = "Ready to pair."
+    }
+}
+#endif

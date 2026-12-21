@@ -147,11 +147,8 @@ final class PairingFileManager: NSObject {
     func savePairingFile(contents: String, preferred: PairingProtocol? = nil) throws -> any PairingFile {
         let parsed = try parse(content: contents, preferred: preferred)
         let destinationURL = pairingFileURL(for: parsed.mode)
-        let fm = FileManager.default
-        if fm.fileExists(atPath: destinationURL.path) {
-            try? fm.removeItem(at: destinationURL)
-        }
-        try contents.write(to: destinationURL, atomically: true, encoding: .utf8)
+        // Keep the previous file intact if the atomic replacement fails.
+        try Data(contents.utf8).write(to: destinationURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         debugLog("[PairingFile] Saved \(parsed.mode.rawValue) pairing file to: \(destinationURL.path)")
         UserDefaults.standard.isPairingReset = false
         return parsed

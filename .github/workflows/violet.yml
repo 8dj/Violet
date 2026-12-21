@@ -20,9 +20,9 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - name: Test optional widget and database retry policy
+      - name: Check signing drafts, identity migration and launch policy
         run: |
-          xcrun swiftc AltStore/Violet/VioletLaunchPolicy.swift scripts/ci/VioletLaunchChecks.swift -o "$RUNNER_TEMP/check-launch"
+          xcrun swiftc AltStore/Violet/VioletIdentity.swift AltStore/Violet/VioletLaunchPolicy.swift scripts/ci/VioletLaunchChecks.swift -o "$RUNNER_TEMP/check-launch"
           "$RUNNER_TEMP/check-launch"
       - name: Build Violet with SideStore features
         run: |

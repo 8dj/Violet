@@ -1070,8 +1070,7 @@ private extension MyAppsViewController
             self?.present(UIHostingController(rootView: signer), animated: true)
         })
         alert.addAction(UIAlertAction(title: "Set Up Pairing", style: .default) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in await AppBootManager.shared.promptForPairing(on: self) }
+            self?.present(UIHostingController(rootView: VioletPairingSheet()), animated: true)
         })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         present(alert, animated: true)

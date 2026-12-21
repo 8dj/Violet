@@ -144,7 +144,6 @@ final class WirelessPairViewModel: ObservableObject {
         }
         
         wirelessPairing.onPinReceived = { [weak self] (pin: String) in
-            debugLog("[WirelessPairViewModel] onPinReceived callback received: pin='\(pin)'")
             Task { @MainActor in
                 guard let self = self else { return }
                 self.pinCode = pin
@@ -169,7 +168,6 @@ final class WirelessPairViewModel: ObservableObject {
     func submitEnteredPin() {
         let pin = enteredPin.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalPin = pin.isEmpty ? "000000" : pin
-        debugLog("[WirelessPairViewModel] submitEnteredPin() sending PIN '\(finalPin)' to gateway")
         pinPromptCallback?(finalPin)
         pinPromptCallback = nil
         isPinPromptPresented = false

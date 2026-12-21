@@ -4,6 +4,20 @@ import CoreData
 struct VioletLaunchChecks {
     static func main() throws {
         let now = Date()
+        let key = Data([0x30, 1, 2])
+        let profile = Data([4, 5])
+        let encoder = PropertyListEncoder()
+        let saved = VioletIdentity(key: key, profiles: [profile], label: "Legacy", expires: now)
+        let legacy = try VioletIdentity.decode(encoder.encode(saved))
+        precondition(legacy.saved == saved && legacy.draft == nil)
+        for draft in [VioletIdentity.Draft(key: key), .init(profiles: [profile]), .init(key: key, profiles: [profile])] {
+            for previous in [nil, saved] {
+                let vault = VioletIdentity.Vault(saved: previous, draft: draft)
+                let restored = try VioletIdentity.decode(encoder.encode(vault))
+                precondition(restored == vault)
+            }
+        }
+        print("Violet signing draft and migration checks passed")
         precondition(!VioletLaunchPolicy.canRegisterExtension(expiration: nil, now: now))
         precondition(!VioletLaunchPolicy.canRegisterExtension(expiration: now, now: now))
         precondition(VioletLaunchPolicy.canRegisterExtension(expiration: now.addingTimeInterval(60), now: now))
