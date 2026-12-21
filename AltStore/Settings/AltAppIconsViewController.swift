@@ -52,8 +52,8 @@ extension AltAppIconsViewController
         var localizedName: String {
             switch self
             {
-            case .classic: return NSLocalizedString("Classic", comment: "")
-            case .modern: return NSLocalizedString("Modern", comment: "")
+            case .classic: return NSLocalizedString("Violet", comment: "")
+            case .modern: return NSLocalizedString("Color Collection", comment: "")
 //            case .gradient: return NSLocalizedString("Gradient", comment: "")
 //            case .recessed: return NSLocalizedString("Recessed", comment: "")
             }

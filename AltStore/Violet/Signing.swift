@@ -32,7 +32,7 @@ enum VioletSigning {
         return plist["ProvisionsAllDevices"] as? Bool == true
     }
 
-    static func sign(ipa: URL, p12: Data, password: String, profiles: [Data]) async throws -> VioletSignedApp {
+    static func sign(ipa: URL, p12: Data, password: String, profiles: [Data], bundleID: String, removeExtensions: Bool) async throws -> VioletSignedApp {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -65,7 +65,41 @@ enum VioletSigning {
         } while archive.goToNextFile()
         guard apps.count == 1 else { throw VioletError("Select an IPA containing one iOS app.") }
         let url = try fm.unzipAppBundle(at: ipa, to: root)
+        // Edit only the unpacked temporary copy. Never follow links outside it.
+        let base = root.resolvingSymlinksInPath().path + "/"
+        guard url.resolvingSymlinksInPath().path.hasPrefix(base),
+              let files = fm.enumerator(at: url, includingPropertiesForKeys: [.isSymbolicLinkKey],
+                                        errorHandler: { _, _ in false }) else {
+            throw VioletError("Cannot safely read the app.")
+        }
+        for case let file as URL in files {
+            guard try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+                throw VioletError("The IPA contains a symbolic link.")
+            }
+        }
+        let plugins = url.appendingPathComponent("PlugIns")
+        if removeExtensions, fm.fileExists(atPath: plugins.path) {
+            for item in try fm.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil)
+                where item.pathExtension.lowercased() == "appex" {
+                try fm.removeItem(at: item)
+            }
+        }
+        if !bundleID.isEmpty {
+            guard bundleID.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$"#, options: .regularExpression) != nil,
+                  bundleID != Bundle.main.bundleIdentifier else {
+                throw VioletError("Choose a valid app ID other than Violet’s own ID.")
+            }
+            let info = url.appendingPathComponent("Info.plist")
+            guard var plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: info), format: nil) as? [String: Any] else {
+                throw VioletError("Cannot read the app Info.plist.")
+            }
+            plist["CFBundleIdentifier"] = bundleID
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: info, options: .atomic)
+        }
         guard let app = ALTApplication(fileURL: url) else { throw VioletError("Invalid app bundle.") }
+        guard app.appExtensions.allSatisfy({ $0.bundleIdentifier.hasPrefix(app.bundleIdentifier + ".") }) else {
+            throw VioletError("Extensions still use the original ID. Keep that ID or remove the extensions.")
+        }
         let bundles = [app] + Array(app.appExtensions)
         var selected = [ALTProvisioningProfile]()
         for bundle in bundles {
@@ -74,7 +108,7 @@ enum VioletSigning {
                 $0.expirationDate > Date() && $0.creationDate <= Date() &&
                 $0.certificates.contains(where: { $0.data == der })
             }).max(by: { $0.expirationDate < $1.expirationDate }) else {
-                throw VioletError("Select an unexpired profile for \(bundle.bundleIdentifier) containing this certificate. Each extension needs its own exact app ID.")
+                throw VioletError("No valid profile matches \(bundle.bundleIdentifier) and this certificate. Choose a matching profile, use the profile’s app ID, or remove unsupported extensions.")
             }
             selected.append(profile)
         }

@@ -13,7 +13,7 @@ import MinimuxerCommon
 public extension UserDefaults
 {
     // Default track for beta updates when beta-updates are enabled
-    static let defaultBetaUpdatesTrack: String = ReleaseTrackType.nightly.description
+    static let defaultBetaUpdatesTrack: String = ReleaseTrackType.beta.description
 
 
     @objc var firstLaunch: Date? {

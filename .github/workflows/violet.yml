@@ -1,7 +1,7 @@
 name: Build Violet IPA
 on:
   push:
-    branches: [build/violet-0704]
+    branches: [build/violet-0705]
   workflow_dispatch:
 permissions:
   contents: read

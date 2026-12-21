@@ -9,6 +9,14 @@ struct VioletSignerView: View {
         var id: String { rawValue }
     }
 
+    static var usesCertificate: Bool {
+        get { VioletSigningPreference.usesCertificate() }
+        set { VioletSigningPreference.selectCertificate(newValue) }
+    }
+
+    @State private var bundleID = ""
+    @State private var removeExtensions = false
+    @State private var editingIdentity = false
     var initialIPA: URL? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var selection: Input?
@@ -34,20 +42,45 @@ struct VioletSignerView: View {
     var body: some View {
         NavigationView {
             Form {
-                identitySection.disabled(!canEdit)
-                if busy { ProgressView(status) }
-                else if !status.isEmpty { Text(status) }
-                if let failure { Text(failure).foregroundColor(.red) }
-                Section {
-                    NavigationLink(destination: PairingFileManagementView()) {
-                        Label("Pairing File Management", systemImage: "iphone.radiowaves.left.and.right")
+                if let identity = stored, !draft {
+                    SwiftUI.Button(editingIdentity ? "Hide Identity Details" : "Manage Signing Identity") {
+                        editingIdentity.toggle()
                     }
+                    if editingIdentity {
+                        identitySection.disabled(!canEdit)
+                    } else {
+                        Text(identity.label).font(.subheadline)
+                        passwordField
+                    }
+                } else {
+                    identitySection.disabled(!canEdit)
                 }
                 Section("Application") {
                     picker(.ipa, "Choose IPA", "square.and.arrow.down", ipa?.lastPathComponent ?? "")
+                    if ipa != nil {
+                        TextField("Bundle ID (keep original)", text: $bundleID)
+                            .textInputAutocapitalization(.never).disableAutocorrection(true)
+                        if let first = profiles.first, let profile = try? ALTProvisioningProfile(data: first),
+                           !profile.bundleIdentifier.contains("*") {
+                            SwiftUI.Button("Use \(profile.bundleIdentifier)") { bundleID = profile.bundleIdentifier }
+                        }
+                        Toggle("Remove App Extensions", isOn: $removeExtensions)
+                        if removeExtensions {
+                            Text("Widgets and other extensions will be removed from the signed copy.").font(.footnote)
+                        }
+                    }
                 }
-                SwiftUI.Button("Sign App") { sign() }
-                    .disabled(ipa == nil || key == nil || profiles.isEmpty)
+                if busy { ProgressView(status) }
+                else if !status.isEmpty { Text(status) }
+                if let failure { Text(failure).foregroundColor(.red) }
+                if signed == nil {
+                    Section {
+                        SwiftUI.Button("Sign App") { sign() }
+                            .disabled(ipa == nil || key == nil || profiles.isEmpty)
+                    } footer: {
+                        Text("Signing checks the app and extension IDs. After signing, save the IPA or install it on a paired device if the profile allows.")
+                    }
+                }
                 if let result = signed {
                     Section {
                         VStack(alignment: .leading) {
@@ -85,7 +118,13 @@ struct VioletSignerView: View {
                         Text("This can replace an existing app with ID \(result.bundle). Only install apps you trust.")
                     }
                 }
+                Section {
+                    NavigationLink(destination: PairingFileManagementView()) {
+                        Label("Pair This Device or Import File", systemImage: "iphone.radiowaves.left.and.right")
+                    }
+                }
             }
+            .modifier(VioletFormBackground())
             .disabled(busy)
             .navigationTitle("Certificate Manager")
             .navigationBarTitleDisplayMode(.inline)
@@ -96,6 +135,10 @@ struct VioletSignerView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .preferredColorScheme(.dark)
+        .tint(Color(red: 0.87, green: 0.69, blue: 1))
+        .onChange(of: bundleID) { _ in invalidateSignature() }
+        .onChange(of: removeExtensions) { _ in invalidateSignature() }
         .interactiveDismissDisabled()
         .onAppear {
             guard !loaded else { return }
@@ -116,12 +159,28 @@ struct VioletSignerView: View {
         }
     }
 
+    private var passwordField: some View {
+        SecureField("P12 password", text: $password)
+            .textInputAutocapitalization(.never).disableAutocorrection(true)
+    }
+
+    private func invalidateSignature() {
+        remove(signed?.url)
+        signed = nil
+        failure = nil
+        status = ""
+    }
+
     @ViewBuilder private var identitySection: some View {
         Section {
             picker(.key, "Certificate", "person.crop.rectangle", keyName)
-            SecureField("P12 password", text: $password)
-                .textInputAutocapitalization(.never).disableAutocorrection(true)
+            passwordField
             picker(.profiles, "Profile", "doc.badge.gearshape", profileName)
+            ForEach(profiles.indices, id: \.self) { index in
+                if let profile = try? ALTProvisioningProfile(data: profiles[index]) {
+                    Text("\(profile.teamName) · \(profile.bundleIdentifier)\nProfile expires \(profile.expirationDate, style: .date)").font(.footnote)
+                }
+            }
             if !profiles.isEmpty {
                 picker(.additional, "Add Extension Profile", "plus", "")
             }
@@ -137,7 +196,8 @@ struct VioletSignerView: View {
                 else if profiles.isEmpty { Text("Choose a provisioning profile to continue.") }
                 else { Text("Enter the P12 password, then verify the identity.") }
             } else if let identity = stored {
-                Label("Verified identity saved", systemImage: "checkmark.seal.fill")
+                Text(identity.label).font(.subheadline)
+                Label("Identity verified · IPA checked separately", systemImage: "checkmark.seal.fill")
                 Text("Certificate expires \(identity.expires, style: .date)")
                     .foregroundColor(identity.expires <= Date() ? .red : .secondary)
             }
@@ -199,6 +259,23 @@ struct VioletSignerView: View {
             let first = urls[0]
             switch kind {
             case .ipa:
+                if !first.isFileURL {
+                    guard first.scheme?.lowercased() == "https" else { throw VioletError("Use an HTTPS link or a local IPA.") }
+                    let (download, response) = try await URLSession.shared.download(from: first)
+                    defer { try? FileManager.default.removeItem(at: download) }
+                    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                        throw VioletError("Unable to download the IPA.")
+                    }
+                    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let local = folder.appendingPathComponent("Download.ipa")
+                    try FileManager.default.moveItem(at: download, to: local)
+                    remove(ipa)
+                    ipa = local
+                    bundleID = ""
+                    removeExtensions = false
+                    break
+                }
                 guard first.pathExtension.lowercased() == "ipa" else { throw VioletError("Select an IPA.") }
                 let copy = try await Task.detached {
                     try Self.read(first) { source in
@@ -211,6 +288,8 @@ struct VioletSignerView: View {
                 }.value
                 remove(ipa)
                 ipa = copy
+                bundleID = ""
+                removeExtensions = false
             case .key, .profiles, .additional:
                 var next = VioletIdentity.Draft(key: key, profiles: profiles)
                 let bytes = try Self.read(first) { url -> Data in
@@ -271,7 +350,7 @@ struct VioletSignerView: View {
             defer { password = "" }
             remove(signed?.url)
             signed = nil
-            signed = try await VioletSigning.sign(ipa: ipa, p12: key, password: password, profiles: profiles)
+            signed = try await VioletSigning.sign(ipa: ipa, p12: key, password: password, profiles: profiles, bundleID: bundleID.trimmingCharacters(in: .whitespacesAndNewlines), removeExtensions: removeExtensions)
             return ""
         }
     }
@@ -324,6 +403,16 @@ struct VioletSignerView: View {
 
 // Bind the picker to one immutable input. Import a private copy while Files
 // still owns the provider URL, including for iCloud and third-party providers.
+private struct VioletFormBackground: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 16, *) {
+            content.scrollContentBackground(.hidden).background(Color(uiColor: UIColor(resource: .settingsBackground)))
+        } else {
+            content
+        }
+    }
+}
+
 private struct VioletFilePicker: UIViewControllerRepresentable {
     let completion: ([URL]) -> Void
 

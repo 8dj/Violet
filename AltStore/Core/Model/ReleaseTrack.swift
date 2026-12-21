@@ -14,6 +14,7 @@ public enum ReleaseTrackType: String, CaseIterable, CustomStringConvertible
     case unknown
     case local          
     
+    case beta
     case alpha
     case nightly = "nightly"
     case stable
@@ -27,7 +28,7 @@ public enum ReleaseTrackType: String, CaseIterable, CustomStringConvertible
     }
 
     private static func isBetaTrack(_ key: ReleaseTrackType) -> Bool {
-        key == .alpha || key == .nightly
+        key == .beta || key == .alpha || key == .nightly
     }
 
     public var description: String {
@@ -39,7 +40,9 @@ public enum ReleaseTrackType: String, CaseIterable, CustomStringConvertible
         let lowercased = version.lowercased()
         if lowercased.contains("alpha") {
             return .alpha
-        } else if lowercased.contains("nightly") || lowercased.contains("beta") {
+        } else if lowercased.contains("beta") {
+            return .beta
+        } else if lowercased.contains("nightly") {
             return .nightly
         } else if lowercased.contains("local") || lowercased.contains("xcode") {
             #if DEBUG

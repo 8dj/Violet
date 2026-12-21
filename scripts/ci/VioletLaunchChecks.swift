@@ -3,6 +3,14 @@ import CoreData
 @main
 struct VioletLaunchChecks {
     static func main() throws {
+        let suite = UUID().uuidString
+        let settings = UserDefaults(suiteName: suite)!
+        defer { settings.removePersistentDomain(forName: suite) }
+        precondition(!VioletSigningPreference.usesCertificate(in: settings))
+        VioletSigningPreference.selectCertificate(true, in: settings)
+        precondition(VioletSigningPreference.usesCertificate(in: UserDefaults(suiteName: suite)!))
+        VioletSigningPreference.selectCertificate(false, in: settings)
+        precondition(!VioletSigningPreference.usesCertificate(in: settings))
         let now = Date()
         let key = Data([0x30, 1, 2])
         let profile = Data([4, 5])

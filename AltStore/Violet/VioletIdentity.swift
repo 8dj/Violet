@@ -4,6 +4,16 @@ import Security
 import SideSign
 #endif
 
+enum VioletSigningPreference {
+    static func usesCertificate(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: "violet.certificateSigning")
+    }
+
+    static func selectCertificate(_ enabled: Bool, in defaults: UserDefaults = .standard) {
+        defaults.set(enabled, forKey: "violet.certificateSigning")
+    }
+}
+
 /// One optional local identity, isolated from the account refresh keychain.
 struct VioletIdentity: Codable, Equatable {
     let key: Data
@@ -64,7 +74,9 @@ struct VioletIdentity: Codable, Equatable {
         }) else {
             throw VioletError("Choose valid profiles that include this certificate.")
         }
-        let identity = Self(key: key, profiles: profiles, label: "Saved certificate", expires: cert.x509.expiryDate)
+        let details = parseCertificate(derData: certificateData)
+        let identity = Self(key: key, profiles: profiles,
+                            label: "\(cert.x509.name)\nIssuer: \(details.issuer)", expires: cert.x509.expiryDate)
         try write(Vault(saved: identity))
         return identity
     }

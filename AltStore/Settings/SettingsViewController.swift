@@ -101,6 +101,10 @@ extension SettingsViewController
                 .backupAndRestore,
                 .userCustomizations
             ])
+            #if os(iOS)
+            // Pairing is available in the permanent header.
+            rows.removeAll { $0 == .pairingFileManagement }
+            #endif
             return rows
         }
     }
@@ -188,7 +192,7 @@ final class SettingsViewController: UITableViewController
     
     private func updateReleaseChannelButtonTitle() {
         let channel = UserDefaults.standard.betaUdpatesTrack ?? UserDefaults.defaultBetaUpdatesTrack
-        betaTrackPopupButton.setTitle(channel, for: .normal)
+        betaTrackPopupButton.setTitle(channel.capitalized, for: .normal)
     }
     
     private func configureReleaseChannelButton() {
@@ -204,7 +208,7 @@ final class SettingsViewController: UITableViewController
     
         // Create menu items with proper styling
         let items = trackOptions.map{ channel in
-            UIAction(title: channel, handler: { [weak self] _ in
+            UIAction(title: channel.capitalized, handler: { [weak self] _ in
                 self?.handleReleaseChannelSelection(channel)
             })
         }
@@ -314,7 +318,21 @@ final class SettingsViewController: UITableViewController
         prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil).first as? SettingsHeaderFooterView
         
         #if !os(tvOS)
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 132))
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 216))
+        let methodLabel = UILabel(frame: CGRect(x: 18, y: 4, width: header.bounds.width - 36, height: 26))
+        methodLabel.text = "IPA Signing Method"
+        methodLabel.font = .preferredFont(forTextStyle: .headline)
+        methodLabel.textColor = .white
+        header.addSubview(methodLabel)
+        let method = UISegmentedControl(items: ["Apple ID", "Certificate"])
+        method.accessibilityLabel = methodLabel.text
+        method.frame = CGRect(x: 18, y: 36, width: max(0, header.bounds.width - 36), height: 40)
+        method.autoresizingMask = [.flexibleWidth]
+        method.selectedSegmentIndex = VioletSignerView.usesCertificate ? 1 : 0
+        method.addAction(UIAction { [weak method] _ in
+            VioletSignerView.usesCertificate = method?.selectedSegmentIndex == 1
+        }, for: .valueChanged)
+        header.addSubview(method)
         var config = UIButton.Configuration.tinted()
         config.title = "Certificate Manager"
         config.image = UIImage(systemName: "signature")
@@ -323,10 +341,10 @@ final class SettingsViewController: UITableViewController
         let manager = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             self?.present(UIHostingController(rootView: VioletSignerView()), animated: true)
         })
-        manager.frame = CGRect(x: 18, y: 10, width: max(0, header.bounds.width - 36), height: 52)
+        manager.frame = CGRect(x: 18, y: 94, width: max(0, header.bounds.width - 36), height: 52)
         manager.autoresizingMask = [.flexibleWidth]
         header.addSubview(manager)
-        config.title = "Pairing File Management"
+        config.title = "Pair This Device or Import File"
         config.image = UIImage(systemName: "iphone.radiowaves.left.and.right")
         let pairing = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             self?.present(UIHostingController(rootView: VioletPairingSheet()), animated: true)
@@ -442,7 +460,7 @@ private extension SettingsViewController
 {
     
     private func getVersionAttributedString() -> NSAttributedString {
-        let appVersion = Bundle.Info.activeBundleVersion
+        let appVersion = "Violet Beta 6 · " + Bundle.Info.activeBundleVersion
         let iosVersion = "iOS \(UIDevice.current.systemVersion) (\(ProcessInfo.processInfo.operatingSystemBuild))"
         
         let paragraphStyle = NSMutableParagraphStyle()
@@ -455,7 +473,7 @@ private extension SettingsViewController
             string: appVersion,
             attributes: [
                 .font: UIFont.systemFont(ofSize: 14),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.7),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.92),
                 .paragraphStyle: paragraphStyle
             ]
         )
@@ -488,7 +506,7 @@ private extension SettingsViewController
             string: "Copied! ",
             attributes: [
                 .font: UIFont.systemFont(ofSize: 14),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.7),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.92),
                 .paragraphStyle: paragraphStyle
             ]
         )
@@ -610,6 +628,8 @@ private extension SettingsViewController
         
         settingsHeaderFooterView.layoutMargins.bottom = isHeader ? 0 : 8
         
+        settingsHeaderFooterView.primaryLabel.textColor = .white
+        settingsHeaderFooterView.secondaryLabel.textColor = .white
         self.applyHorizontalMargins(to: settingsHeaderFooterView)
         
         switch section
@@ -621,7 +641,7 @@ private extension SettingsViewController
             }
             else
             {
-                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("Use your Apple ID for automatic refresh, or open Certificate Manager to sign locally.", comment: "")
+                settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString("The signing method applies to IPA imports in My Apps. Automatic refresh uses your Apple ID.", comment: "")
             }
             
         case .patreon:
@@ -668,7 +688,7 @@ private extension SettingsViewController
         case .techyThings:
             if isHeader
             {
-                settingsHeaderFooterView.primaryLabel.text = NSLocalizedString("TECHY THINGS", comment: "")
+                settingsHeaderFooterView.primaryLabel.text = NSLocalizedString("MAINTENANCE", comment: "")
             }
             else
             {
@@ -1312,9 +1332,9 @@ extension SettingsViewController
             let row = CreditsRow.allCases[indexPath.row]
             switch row
             {
-            case .developer: self.openTwitter(username: "sidestoreio")
-            case .operations: self.openTwitter(username: "sidestoreio")
-            case .designer: self.openTwitter(username: "lit_ritt")
+            case .developer: self.openWebURL(URL(string: "https://github.com/8dj/Violet")!, preferredTintColor: .altPrimary)
+            case .operations: self.openWebURL(URL(string: "https://github.com/SideStore/SideStore")!, preferredTintColor: .altPrimary)
+            case .designer: self.openWebURL(URL(string: "https://github.com/8dj/Violet/graphs/contributors")!, preferredTintColor: .altPrimary)
             case .softwareLicenses: break
             }
             

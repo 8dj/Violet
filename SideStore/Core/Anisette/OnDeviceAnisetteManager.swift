@@ -43,7 +43,18 @@ public actor OnDeviceAnisetteManager {
         provider.isReady()
     }
 
+    // Actor isolation alone permits overlapping provisioning across awaits.
+    private var pending: Task<ALTAnisetteData, Error>?
+
     public func fetchAnisetteData() async throws -> ALTAnisetteData {
+        if let pending { return try await pending.value }
+        let task = Task { try await self.provision() }
+        pending = task
+        defer { pending = nil }
+        return try await task.value
+    }
+
+    private func provision() async throws -> ALTAnisetteData {
         debugLog("[OnDeviceAnisetteManager] [Fetch] Fetching on-device Anisette headers...")
 
         let identifierUUID = await AnisetteConfigManager.shared.resolveDeviceIdentifier()
@@ -66,13 +77,23 @@ public actor OnDeviceAnisetteManager {
 
         let mode = AnisetteMode.remoteODA(sourceURL: sourceURL, fallbackURL: fallbackURL)
 
-        let (anisetteData, newAdiPb) = try await provider.fetchAnisetteData(
-            mode: mode,
-            identifier: identifierUUID,
-            existingAdiBlob: existingAdiPbData,
-            headers: headers
-        )
-
+        func fetch() async throws -> (ALTAnisetteData, Data?) {
+            try await provider.fetchAnisetteData(
+                mode: mode,
+                identifier: identifierUUID,
+                existingAdiBlob: existingAdiPbData,
+                headers: headers
+            )
+        }
+        let result: (ALTAnisetteData, Data?)
+        do {
+            result = try await fetch()
+        } catch where error.localizedDescription.contains("-45063") {
+            // Allow a pending local ADI session to finish before one retry.
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            result = try await fetch()
+        }
+        let (anisetteData, newAdiPb) = result
         if let freshBlob = newAdiPb {
             AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
             debugLog("[OnDeviceAnisetteManager] [Fetch] Fresh local provisioning completed -> saved new adi.pb (\(freshBlob.count) bytes) to Keychain")

@@ -480,7 +480,7 @@ public class StoreApp: BaseEntity, Decodable
             {
                 if try container.decodeIfPresent(Bool.self, forKey: .isBeta) ?? false
                 {
-                    channel = ReleaseTrackType.nightly.description
+                    channel = ReleaseTrackType.beta.description
                 }
                 
                 // create one from the storeApp description and use it as current

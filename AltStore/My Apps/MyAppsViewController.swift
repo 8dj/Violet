@@ -1058,22 +1058,11 @@ private extension MyAppsViewController
     }
     
     // Offer a local workflow before starting any device operation or progress UI.
-    private func canStartDeviceOperation(ipa: URL? = nil) -> Bool {
+    private func canStartDeviceOperation() -> Bool {
         #if os(iOS)
         guard PairingFileManager.shared.fetchPairingFile() == nil else { return true }
         guard presentedViewController == nil else { return false }
-        let alert = UIAlertController(title: "Choose how to continue",
-            message: "Sign and save an IPA with your certificate. Installing or refreshing on this device requires a pairing file and a device connection.",
-            preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Sign & Save IPA", style: .default) { [weak self] _ in
-            let signer = VioletSignerView(initialIPA: ipa)
-            self?.present(UIHostingController(rootView: signer), animated: true)
-        })
-        alert.addAction(UIAlertAction(title: "Set Up Pairing", style: .default) { [weak self] _ in
-            self?.present(UIHostingController(rootView: VioletPairingSheet()), animated: true)
-        })
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        present(alert, animated: true)
+        present(UIHostingController(rootView: VioletPairingSheet()), animated: true)
         return false
         #else
         return true
@@ -1177,6 +1166,12 @@ private extension MyAppsViewController
     
     @IBAction func sideloadApp(_ sender: UIBarButtonItem)
     {
+        #if os(iOS)
+        if VioletSignerView.usesCertificate {
+            present(UIHostingController(rootView: VioletSignerView()), animated: true)
+            return
+        }
+        #endif
         guard canStartDeviceOperation() else { return }
         InstallAppDialog.presentSourceSelection(
             from: self,
@@ -1224,7 +1219,18 @@ private extension MyAppsViewController
     func sideloadApp(at url: URL, completion: @escaping (Result<Void, Error>) -> Void)
     {
         self.pendingImportURL = nil
-        guard canStartDeviceOperation(ipa: url.isFileURL ? url : nil) else {
+        #if os(iOS)
+        if VioletSignerView.usesCertificate {
+            guard presentedViewController == nil else {
+                completion(.failure(OperationError.cancelled))
+                return
+            }
+            present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true)
+            completion(.success(()))
+            return
+        }
+        #endif
+        guard canStartDeviceOperation() else {
             completion(.failure(OperationError.cancelled))
             return
         }
