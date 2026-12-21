@@ -15,8 +15,7 @@ import SwiftUI
 
 final class LaunchViewController: UIViewController {
     private var didFinishLaunching = false
-    private var retries = 0
-    private var maxRetries = 3
+    private var launchInProgress = false
     private var splashViewModel = SplashViewModel()
     private var destinationViewController: TabBarController?
     private var startTime: Date!
@@ -74,16 +73,16 @@ final class LaunchViewController: UIViewController {
         }
     }
 
-    private nonisolated func runLaunchSequence() async {
-        guard await retries < maxRetries else { return }
-        await MainActor.run{
-            retries += 1
-        }
+    @MainActor
+    private func runLaunchSequence() async {
+        guard !didFinishLaunching, !launchInProgress else { return }
+        launchInProgress = true
+        defer { launchInProgress = false }
         do {
             try await DatabaseManager.shared.start()
             await self.finishLaunching()
         } catch {
-            await self.handleLaunchError(error, retryCallback: self.runLaunchSequence)
+            self.handleLaunchError(error, retryCallback: self.runLaunchSequence)
         }
     }
 
@@ -132,10 +131,9 @@ final class LaunchViewController: UIViewController {
         if let dbError = error as? DatabaseError {
             switch dbError {
             case .databaseDowngradeDetected(let reason):
-                let resetAction = UIAlertAction(title: NSLocalizedString("Reset Database", comment: ""), style: .destructive) { [weak self] _ in
+                let resetAction = UIAlertAction(title: NSLocalizedString("Reset Database", comment: ""), style: .destructive) { _ in
                     DatabaseManager.recreateDatabase()
                     Task {
-                        await MainActor.run { self?.retries = 0 }
                         await retryCallback?()
                     }
                 }

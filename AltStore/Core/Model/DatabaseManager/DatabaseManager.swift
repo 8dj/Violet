@@ -92,36 +92,32 @@ public class DatabaseManager: @unchecked Sendable
 
     public func start() async throws
     {
-        if self.isStarted { return }
-        
-        let task = self.lock.withLock {
+        let task: Task<Void, Error>? = self.lock.withLock {
+            if self._isStarted { return nil }
             if let startTask { return startTask }
-            let task = Task<Void, Error>.detached(priority: .userInitiated) { try await self.performStart() }
+            // Only the owner clears the task. Late waiters on a failed launch
+            // must never clear a newer retry that is already in progress.
+            let task = Task<Void, Error>.detached(priority: .userInitiated) {
+                defer { self.lock.withLock { self.startTask = nil } }
+                try await self.performStart()
+                self.lock.withLock { self._isStarted = true }
+            }
             self.startTask = task
             return task
         }
-        
-        do {
-            try await task.value
-            self.lock.withLock { self._isStarted = true }
-        } catch {
-            self.lock.withLock { self.startTask = nil }
-            throw error
-        }
+        try await task?.value
     }
-
 
     private func performStart() async throws
     {
-        if self.persistentContainer.isMigrationRequired
-        {
-            // Quit any other running AltStore processes to prevent concurrent database access during and after migration.
-            self.ignoreWillMigrateDatabaseNotification = true
-            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), .willMigrateDatabase, nil, nil, true)
+        if !VioletLaunchPolicy.hasLoadedStore(persistentContainer) {
+            if persistentContainer.isMigrationRequired {
+                self.ignoreWillMigrateDatabaseNotification = true
+                CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), .willMigrateDatabase, nil, nil, true)
+            }
+            try await persistentContainer.loadPersistentStores()
         }
-
-        try await self.persistentContainer.loadPersistentStores()
-        try await self.prepareDatabase()
+        try await prepareDatabase()
     }
 
     public func purgeLoggedErrors(before date: Date? = nil) async throws
@@ -307,6 +303,12 @@ public class DatabaseManager: @unchecked Sendable
             
             for appExtension in localAppBundle.appExtensions
             {
+                #if !targetEnvironment(simulator)
+                guard VioletLaunchPolicy.canRegisterExtension(expiration: appExtension.provisioningProfile?.expirationDate) else {
+                    debugLog("[Violet] Skipping optional extension without a current profile.")
+                    continue
+                }
+                #endif
                 let resignedBundleID = appExtension.bundleIdentifier
                 let originalBundleID = resignedBundleID.replacingOccurrences(of: localAppBundle.bundleIdentifier, with: StoreApp.altstoreAppID)
                 
@@ -342,14 +344,18 @@ public class DatabaseManager: @unchecked Sendable
                     try tempAppBundle.updateInfoPlist(with: [kCFBundleIdentifierKey as String: altstoreAppID])
                     
                     for appExtension in tempAppBundle.appExtensions {
-                        guard let originalBundleID = extensionBundleIDMap[appExtension.bundleIdentifier] else { throw ALTError(.invalidApp) }
+                        guard let originalBundleID = extensionBundleIDMap[appExtension.bundleIdentifier] else {
+                            // Only the temporary refresh payload is modified.
+                            try FileManager.default.removeItem(at: appExtension.fileURL)
+                            continue
+                        }
                         try appExtension.updateInfoPlist(with: [kCFBundleIdentifierKey as String: originalBundleID])
                     }
                     
                     let (signature, _) = try CacheAppOperation.cachePayload(for: temporaryFileURL)
                     installedApp.appBundleFingerprint = signature
                 } catch {
-                    debugLog("Failed to cache SideStore app bundle: \(error)")
+                    debugLog("Failed to cache Violet app bundle: \(error)")
                 }
             }
             
