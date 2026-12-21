@@ -124,6 +124,32 @@ final class TabBarController: UITabBarController
         super.viewDidAppear(animated)
         debugLog("[TabBarController] viewDidAppear() — TabBarController is now visible")
         
+        #if targetEnvironment(simulator) && os(iOS)
+        if !_viewDidAppear {
+            Task { @MainActor in
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let apps = (selectedViewController as? UINavigationController)?.topViewController as? MyAppsViewController else { fatalError("My Apps missing") }
+                apps.sideloadApp(UIBarButtonItem())
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let alert = apps.presentedViewController as? UIAlertController,
+                      alert.actions.contains(where: { $0.title == "Sign & Save IPA" }),
+                      alert.actions.contains(where: { $0.title == "Set Up Pairing" }) else { fatalError("Missing pairing options") }
+                apps.dismiss(animated: false)
+                try await Task.sleep(nanoseconds: 500_000_000)
+                self.select(.settings)
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let settings = (selectedViewController as? UINavigationController)?.topViewController as? SettingsViewController,
+                      let button = settings.tableView.tableHeaderView?.subviews.first as? UIButton else { fatalError("Certificate Manager missing") }
+                settings.tableView.layoutIfNeeded()
+                settings.tableView.scrollToRow(at: IndexPath(row: 3, section: 9), at: .middle, animated: false)
+                settings.tableView.layoutIfNeeded()
+                button.sendActions(for: .touchUpInside)
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let sheet = settings.presentedViewController, sheet.view.window != nil else { fatalError("Signer did not appear") }
+                try Data("pass".utf8).write(to: FileManager.default.documentsDirectory.appendingPathComponent("smoke.txt"))
+            }
+        }
+        #endif
         _viewDidAppear = true
         
         self.showSidebarOnLaunchIfPossible()
