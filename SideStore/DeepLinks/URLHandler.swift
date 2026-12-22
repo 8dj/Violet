@@ -55,6 +55,9 @@ class URLHandler {
             }
             return true
             
+        case "library":
+            NotificationCenter.default.post(name: AppDelegate.importAppDeepLinkNotification, object: nil)
+            return true
         case "install":
             let queryItems = components.queryItems?.reduce(into: [String: String]()) { $0[$1.name.lowercased()] = $1.value } ?? [:]
             guard let downloadURLString = queryItems["url"], let downloadURL = URL(string: downloadURLString), downloadURL.scheme?.lowercased() == "https" else { return false }

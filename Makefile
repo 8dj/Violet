@@ -190,6 +190,7 @@ COMMON_BUILD_SETTINGS += BUNDLE_ID_SUFFIX=$(BUNDLE_ID_SUFFIX)
 endif
 
 build:
+	@git -C Dependencies/SideSign apply --reverse --check ../../scripts/violet-wildcards.patch 2>/dev/null || git -C Dependencies/SideSign apply ../../scripts/violet-wildcards.patch
 	@python3 scripts/ci/redact-pairing-logs.py
 	@echo ">>>>>>>>> BUILD_CONFIG is set to '$(BUILD_CONFIG)', Building for $(BUILD_CONFIG) mode! <<<<<<<<<<"
 	@echo ""

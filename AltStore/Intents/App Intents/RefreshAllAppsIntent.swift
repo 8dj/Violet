@@ -35,15 +35,15 @@ class IntentError: NSError, CustomLocalizedStringResourceConvertible, @unchecked
 @available(iOS 17.0, tvOS 17.0, *)
 struct InstallIPAIntent: AppIntent, ProgressReportingIntent
 {
-    static var title: LocalizedStringResource = "Install IPA"
-    static var description = IntentDescription("Installs an IPA file with Violet.")
-    static var openAppWhenRun = false
+    static var title: LocalizedStringResource = "Import IPA"
+    static var description = IntentDescription("Save an IPA to your Violet library.")
+    static var openAppWhenRun = true
 
     @Parameter(title: "IPA File")
     var ipaFile: IntentFile
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Install \(\.$ipaFile)")
+        Summary("Import \(\.$ipaFile)")
     }
 
     init()
@@ -66,14 +66,10 @@ struct InstallIPAIntent: AppIntent, ProgressReportingIntent
             let ipaURL = temporaryDirectory.appendingPathComponent("App.ipa")
             try self.ipaFile.data.write(to: ipaURL)
 
-            let intentProgress = self.progress
-            _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<InstalledApp, Error>) in
-                let group = AppManager.shared.install(.url(ipaURL)) { result in
-                    continuation.resume(with: result)
-                }
-                intentProgress.addChild(group.progress, withPendingUnitCount: 1)
-            }
-
+            #if os(iOS)
+            _ = try VioletLibrary.inspect(ipaURL)
+            await MainActor.run { NotificationCenter.default.post(name: .violetLibraryChanged, object: nil) }
+            #endif
             return .result()
         }
         catch
@@ -102,6 +98,7 @@ extension RefreshAllAppsIntent
 @available(iOS 17.0, tvOS 17.0, *)
 struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, PredictableIntent, ProgressReportingIntent, ForegroundContinuableIntent
 {
+    static var isDiscoverable: Bool { false }
     static let intentClassName = "RefreshAllIntent"
     
     static var title: LocalizedStringResource = "Refresh All Apps"
@@ -139,97 +136,6 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
     
     func perform() async throws -> some IntentResult & ProvidesDialog
     {
-        do
-        {
-            // Request foreground execution at ~27 seconds to gracefully handle timeout.
-            let deadline: ContinuousClock.Instant = .now + .seconds(27)
-            
-            try await withThrowingTaskGroup(of: Void.self) { taskGroup in
-                taskGroup.addTask {
-                    try await self.refreshAllApps()
-                }
-                
-                taskGroup.addTask {
-                    try await Task.sleep(until: deadline)
-                    throw OperationError.timedOut
-                }
-                
-                do
-                {
-                    for try await _ in taskGroup.prefix(1)
-                    {
-                        // We only care about the first child task to complete.
-                        taskGroup.cancelAll()
-                        break
-                    }
-                }
-                catch OperationError.timedOut
-                {
-                    // We took too long to finish and return the final result,
-                    // so we'll now present a normal notification when finished.
-                    let operation = await self.operationActor.operation
-                    operation?.presentsFinishedNotification = true
-                    
-                    try await self.requestToContinueInForeground()
-                }
-            }
-            
-            return .result(dialog: "All apps have been refreshed.")
-        }
-        catch
-        {
-            let intentError = IntentError(error)
-            throw intentError
-        }
-    }
-}
-
-@available(iOS 17.0, tvOS 17.0, *)
-private extension RefreshAllAppsIntent
-{
-    func refreshAllApps() async throws
-    {
-        try await DatabaseManager.shared.start()
-        
-        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-        let installedApps = await context.perform { InstalledApp.fetchAppsForRefreshingAll(in: context) }
-        
-        try await withCheckedThrowingContinuation { continuation in
-            let operation = try? AppManager.shared.backgroundRefresh(installedApps, presentsNotifications: self.presentsNotifications) { (result) in
-                do
-                {
-                    let results = try result.get()
-                    
-                    for (_, result) in results
-                    {
-                        guard case let .failure(error) = result else { continue }
-                        throw error
-                    }
-                    
-                    continuation.resume()
-                }
-                catch OperationError.noInstalledApps
-                {
-                    continuation.resume()
-                }
-                catch
-                {
-                    continuation.resume(throwing: error)
-                }
-            }
-            
-            guard let operation else {
-                debugLog("[RefreshAllAppsIntent] backgroundRefresh instance is nil")
-                return 
-            }
-            
-            operation.ignoresServerNotFoundError = false
-            
-            self.progress.addChild(operation.progress, withPendingUnitCount: 1)
-            
-            Task {
-                await self.operationActor.set(operation)
-            }
-        }
+        return .result(dialog: "Use Violet’s library to sign a new copy. Automatic refresh is unavailable.")
     }
 }

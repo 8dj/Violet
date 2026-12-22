@@ -16,7 +16,7 @@ enum VioletJIT {
     }
 }
 
-/// One optional local identity, isolated from the account refresh keychain.
+/// The selected local identity, isolated from the account refresh keychain.
 struct VioletIdentity: Codable, Equatable {
     let key: Data
     let profiles: [Data]
@@ -32,6 +32,15 @@ struct VioletIdentity: Codable, Equatable {
     struct Vault: Codable, Equatable {
         var saved: VioletIdentity?
         var draft: Draft?
+        var others: [VioletIdentity]?
+
+        mutating func select(_ identity: VioletIdentity) {
+            var rest = (others ?? []).filter { $0.key != identity.key }
+            if let saved, saved.key != identity.key { rest.append(saved) }
+            self.saved = identity
+            others = rest.isEmpty ? nil : rest
+            draft = nil
+        }
     }
 
     static func decode(_ data: Data) throws -> Vault {
@@ -39,7 +48,7 @@ struct VioletIdentity: Codable, Equatable {
         // Beta 4 stored the identity directly. Decode it before the optional envelope.
         if let legacy = try? decoder.decode(Self.self, from: data) { return Vault(saved: legacy) }
         let vault = try decoder.decode(Vault.self, from: data)
-        guard vault.draft != nil || vault.saved != nil else { throw CocoaError(.coderReadCorrupt) }
+        guard vault.draft != nil || vault.saved != nil || vault.others?.isEmpty == false else { throw CocoaError(.coderReadCorrupt) }
         return vault
     }
 
@@ -79,7 +88,9 @@ struct VioletIdentity: Codable, Equatable {
         let details = parseCertificate(derData: certificateData)
         let identity = Self(key: key, profiles: profiles,
                             label: "\(cert.x509.name)\nIssuer: \(details.issuer)", expires: cert.x509.expiryDate)
-        try write(Vault(saved: identity))
+        var vault = try load()
+        vault.select(identity)
+        try write(vault)
         return identity
     }
 
@@ -100,10 +111,28 @@ struct VioletIdentity: Codable, Equatable {
     }
 
     static func forget() throws {
+        let vault = try load()
+        for identity in (vault.others ?? []) + [vault.saved].compactMap({ $0 }) {
+            try VioletSecret.forget(identity.key)
+        }
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw VioletError("Unable to delete the saved identity.")
         }
     }
     #endif
+}
+
+enum VioletPolicy {
+    static func matches(_ pattern: String, _ id: String) -> Bool {
+        guard VioletJIT.request(for: id) != nil, !id.contains(" ") else { return false }
+        if pattern == "*" { return true }
+        if pattern.hasSuffix(".*") { return id.hasPrefix(String(pattern.dropLast())) }
+        return pattern == id
+    }
+
+    static func remap(_ child: String, from original: String, to newID: String) -> String {
+        guard child.hasPrefix(original + ".") else { return child }
+        return newID + String(child.dropFirst(original.count))
+    }
 }

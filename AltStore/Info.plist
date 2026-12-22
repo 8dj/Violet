@@ -4,6 +4,8 @@
 <dict>
 	<key>ALTAnisetteURL</key>
 	<string>https://ani.sidestore.io</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlock Violet and use your saved signing password.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDocumentTypes</key>
@@ -58,6 +60,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>sidestore</string>
+				<string>violet</string>
 			</array>
 		</dict>
 		<dict>
@@ -80,6 +83,7 @@
 	</array>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
+		<string>stikdebug</string>
 		<string>sidestore-com.8dj.Violet</string>
 		<string>sidestore-com.8dj.Violet.Beta</string>
 		<string>localdevvpn</string>

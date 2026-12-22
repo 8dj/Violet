@@ -7,11 +7,45 @@
 //
 
 @preconcurrency import UIKit
+import LocalAuthentication
 
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate
 {
     var window: UIWindow?
+    private var shield: UIWindow?
+    private var unlocking = false
+
+    private func protect() {
+        guard UserDefaults.standard.bool(forKey: "violet.lock"), shield == nil,
+              let scene = window?.windowScene else { return }
+        let overlay = UIWindow(windowScene: scene)
+        overlay.windowLevel = .alert + 1
+        let controller = UIViewController()
+        controller.view.backgroundColor = .systemBackground
+        let button = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Unlock Violet") { [weak self] _ in self?.unlock() })
+        button.translatesAutoresizingMaskIntoConstraints = false
+        controller.view.addSubview(button)
+        NSLayoutConstraint.activate([button.centerXAnchor.constraint(equalTo: controller.view.centerXAnchor),
+                                     button.centerYAnchor.constraint(equalTo: controller.view.centerYAnchor)])
+        overlay.rootViewController = controller
+        shield = overlay
+        window?.endEditing(true)
+        overlay.makeKeyAndVisible()
+    }
+
+    private func unlock() {
+        guard !unlocking, shield != nil else { return }
+        unlocking = true
+        Task { @MainActor in
+            defer { unlocking = false }
+            guard (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Violet")) == true,
+                  window?.windowScene?.activationState != .background else { return }
+            shield?.isHidden = true
+            shield = nil
+            window?.makeKey()
+        }
+    }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions)
     {
@@ -21,6 +55,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
         guard let _ = (scene as? UIWindowScene) else { return }
         
+        protect()
         if let context = connectionOptions.urlContexts.first
         {
             URLHandler.shared.handle(context.url)
@@ -46,6 +81,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
 
     func sceneDidBecomeActive(_ scene: UIScene)
     {
+        unlock()
         debugLog("[SceneDelegate] sceneDidBecomeActive() invoked")
         defer {
             // dump sidebackup logs if any
@@ -65,6 +101,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
         // Use this method to save data, release shared resources, and store enough scene-specific state information
         // to restore the scene back to its current state.
         
+        protect()
         guard UIApplication.shared.applicationState == .background else { return }
         
         // Make sure to update AppDelegate.applicationDidEnterBackground() as well.

@@ -1,0 +1,14 @@
+--- a/Sources/CodeSigning/CodeSignerAPI.swift
++++ b/Sources/CodeSigning/CodeSignerAPI.swift
+@@ -95,2 +95,11 @@
+             var filteredEntitlements = matchedProfile.entitlements
++            // Keep the signed profile intact. Expand only its authorized terminal wildcard.
++            if let pattern = filteredEntitlements["application-identifier"] as? String,
++               pattern.hasSuffix("*"), let dot = pattern.firstIndex(of: ".") {
++                let concrete = String(pattern[...dot]) + app.bundleIdentifier
++                guard concrete.hasPrefix(String(pattern.dropLast())) else {
++                    throw SignerError.invalidApp(cause: "Profile does not cover this app ID")
++                }
++                filteredEntitlements["application-identifier"] = concrete
++            }
+             verboseLog("[SideSign] Original profile entitlements: \(filteredEntitlements)")

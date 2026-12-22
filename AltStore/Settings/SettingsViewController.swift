@@ -325,7 +325,7 @@ final class SettingsViewController: UITableViewController
         config.imagePadding = 12
         config.cornerStyle = .large
         let manager = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-            self?.present(UIHostingController(rootView: VioletSignerView()), animated: true)
+            self?.present(UIHostingController(rootView: VioletSignerView(manageOnly: true)), animated: true)
         })
         manager.frame = CGRect(x: 18, y: 10, width: max(0, header.bounds.width - 36), height: 52)
         manager.autoresizingMask = [.flexibleWidth]
@@ -442,7 +442,7 @@ private extension SettingsViewController
 {
     
     private func getVersionAttributedString() -> NSAttributedString {
-        let appVersion = "Violet Beta 7 · " + Bundle.Info.activeBundleVersion
+        let appVersion = "Violet Beta 8 · " + Bundle.Info.activeBundleVersion
         let iosVersion = "iOS \(UIDevice.current.systemVersion) (\(ProcessInfo.processInfo.operatingSystemBuild))"
         
         let paragraphStyle = NSMutableParagraphStyle()
@@ -673,7 +673,7 @@ private extension SettingsViewController
             {
                 settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString(
                     """
-                    Opt in for beta testing to receive regular updates and early previews of upcoming releases.\n
+                    Choose which releases to show for apps in your sources. For Violet updates, open My Apps → Download → Check Violet Releases.\n
                     Please note that these builds are experimental and may be unstable or break unexpectedly.
                     """,
                     comment: ""
@@ -1233,7 +1233,7 @@ extension SettingsViewController
             switch row
             {
             case .healthCheck:
-                let healthCheckView = HealthCheckView()
+                let healthCheckView = VioletTools()
                 let vc = UIHostingController(rootView: healthCheckView)
                 
                 #if !os(tvOS)
@@ -1243,7 +1243,7 @@ extension SettingsViewController
                 vc.navigationItem.standardAppearance = appearance
                 #endif
                 
-                navigationController?.pushViewController(vc, animated: true)
+                present(vc, animated: true)
                 
             case .errorLog: break
             case .storageExplorer:

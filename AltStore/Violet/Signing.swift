@@ -21,7 +21,7 @@ struct VioletSignedApp: Identifiable, Sendable {
 enum VioletSigning {
     // App Store profiles have neither a device list nor the in-house flag.
     // This only controls UI eligibility. iOS still verifies the signed profile.
-    private static func supportsInstallation(_ profile: ALTProvisioningProfile) -> Bool {
+    static func supportsInstallation(_ profile: ALTProvisioningProfile) -> Bool {
         if !profile.deviceIDs.isEmpty { return true }
         let data = profile.data
         guard let start = data.range(of: Data("<?xml".utf8)),
@@ -32,22 +32,8 @@ enum VioletSigning {
         return plist["ProvisionsAllDevices"] as? Bool == true
     }
 
-    static func sign(ipa: URL, p12: Data, password: String, profiles: [Data], bundleID: String, removeExtensions: Bool) async throws -> VioletSignedApp {
+    static func unpack(_ ipa: URL, into root: URL) throws -> URL {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: root) }
-
-        let key: ALTCertificate
-        do {
-            key = try ALTCertificate(p12Data: p12, password: password)
-        } catch {
-            throw VioletError("Cannot open the P12. Check its password and private key.")
-        }
-        guard key.x509.expiryDate > Date(), let der = key.data else {
-            throw VioletError("The signing certificate has expired or cannot be read.")
-        }
-        let available = try profiles.map { try ALTProvisioningProfile(data: $0) }
         // Validate the same private copy we unpack, including non-Payload entries.
         let archive = try SideSign.Archive.Reader.open(at: ipa)
         try archive.goToFirstFile()
@@ -77,25 +63,67 @@ enum VioletSigning {
                 throw VioletError("The IPA contains a symbolic link.")
             }
         }
+        return url
+    }
+
+    static func sign(ipa: URL, p12: Data, password: String, profiles: [Data], options: VioletOptions) async throws -> VioletSignedApp {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let key: ALTCertificate
+        do {
+            key = try ALTCertificate(p12Data: p12, password: password)
+        } catch {
+            throw VioletError("Cannot open the P12. Check its password and private key.")
+        }
+        guard key.x509.expiryDate > Date(), let der = key.data else {
+            throw VioletError("The signing certificate has expired or cannot be read.")
+        }
+        let available = try profiles.map { try ALTProvisioningProfile(data: $0) }
+        let url = try unpack(ipa, into: root)
+        try Task.checkCancellation()
+        let bundleID = options.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let info = url.appendingPathComponent("Info.plist")
+        guard var plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: info), format: nil) as? [String: Any],
+              let oldID = plist["CFBundleIdentifier"] as? String else { throw VioletError("Invalid app metadata.") }
+        let newID = bundleID.isEmpty ? oldID : bundleID
+        guard VioletJIT.request(for: newID) != nil, newID != Bundle.main.bundleIdentifier || newID == oldID else {
+            throw VioletError("Use a valid app ID. Do not overwrite Violet.")
+        }
+        plist["CFBundleIdentifier"] = newID
+        if !options.name.isEmpty { plist["CFBundleDisplayName"] = options.name }
+        if !options.version.isEmpty {
+            guard options.version.range(of: #"^[0-9]+(\.[0-9]+){0,2}$"#, options: .regularExpression) != nil else {
+                throw VioletError("Use a numeric version like 1.2.3.")
+            }
+            plist["CFBundleShortVersionString"] = options.version
+        }
+        if let icon = options.icon {
+            try icon.write(to: url.appendingPathComponent("VioletCustom.png"), options: .atomic)
+            let icons = ["CFBundlePrimaryIcon": ["CFBundleIconFiles": ["VioletCustom"]]]
+            plist["CFBundleIcons"] = icons
+            plist["CFBundleIcons~ipad"] = icons
+            plist["CFBundleIconFiles"] = ["VioletCustom"]
+        }
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: info, options: .atomic)
         let plugins = url.appendingPathComponent("PlugIns")
-        if removeExtensions, fm.fileExists(atPath: plugins.path) {
+        if fm.fileExists(atPath: plugins.path) {
             for item in try fm.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil)
                 where item.pathExtension.lowercased() == "appex" {
-                try fm.removeItem(at: item)
+                let file = item.appendingPathComponent("Info.plist")
+                guard var child = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any],
+                      let id = child["CFBundleIdentifier"] as? String else { throw VioletError("Invalid extension metadata.") }
+                if options.removeAll || options.excluded.contains(id) {
+                    try fm.removeItem(at: item)
+                } else if oldID != newID {
+                    child["CFBundleIdentifier"] = VioletPolicy.remap(id, from: oldID, to: newID)
+                    try PropertyListSerialization.data(fromPropertyList: child, format: .binary, options: 0).write(to: file, options: .atomic)
+                }
             }
         }
-        if !bundleID.isEmpty {
-            guard bundleID.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$"#, options: .regularExpression) != nil,
-                  bundleID != Bundle.main.bundleIdentifier else {
-                throw VioletError("Choose a valid app ID other than Violet’s own ID.")
-            }
-            let info = url.appendingPathComponent("Info.plist")
-            guard var plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: info), format: nil) as? [String: Any] else {
-                throw VioletError("Cannot read the app Info.plist.")
-            }
-            plist["CFBundleIdentifier"] = bundleID
-            try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: info, options: .atomic)
-        }
+        try Task.checkCancellation()
         guard let app = ALTApplication(fileURL: url) else { throw VioletError("Invalid app bundle.") }
         guard app.appExtensions.allSatisfy({ $0.bundleIdentifier.hasPrefix(app.bundleIdentifier + ".") }) else {
             throw VioletError("Extensions still use the original ID. Keep that ID or remove the extensions.")
@@ -103,13 +131,18 @@ enum VioletSigning {
         let bundles = [app] + Array(app.appExtensions)
         var selected = [ALTProvisioningProfile]()
         for bundle in bundles {
-            guard let profile = available.filter({
-                $0.bundleIdentifier == bundle.bundleIdentifier &&
+            guard var profile = available.filter({
+                VioletPolicy.matches($0.bundleIdentifier, bundle.bundleIdentifier) &&
                 $0.expirationDate > Date() && $0.creationDate <= Date() &&
                 $0.certificates.contains(where: { $0.data == der })
-            }).max(by: { $0.expirationDate < $1.expirationDate }) else {
+            }).max(by: {
+                let a = $0.bundleIdentifier == bundle.bundleIdentifier
+                let b = $1.bundleIdentifier == bundle.bundleIdentifier
+                return a == b ? $0.expirationDate < $1.expirationDate : b
+            }) else {
                 throw VioletError("No valid profile matches \(bundle.bundleIdentifier) and this certificate. Choose a matching profile, use the profile’s app ID, or remove unsupported extensions.")
             }
+            profile.bundleIdentifier = bundle.bundleIdentifier
             selected.append(profile)
         }
         let main = selected[0]
@@ -119,10 +152,11 @@ enum VioletSigning {
         let team = ALTTeam(identifier: main.teamIdentifier, name: main.teamName, type: .unknown)
         let signer = ALTSigner(team: team, certificate: key)
         try await signer.signApp(at: url, provisioningProfiles: selected)
-        let output = try fm.zipAppBundle(at: url)
+        try Task.checkCancellation()\n        let output = try fm.zipAppBundle(at: url)
         let saved = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: saved, withIntermediateDirectories: true)
-        let result = saved.appendingPathComponent("Signed.ipa")
+        let label = (app.name + "-" + app.version).filter { $0.isLetter || $0.isNumber || "-_.".contains($0) }
+        let result = saved.appendingPathComponent(String(label.prefix(90)) + "-Signed.ipa")
         try fm.moveItem(at: output, to: result)
         let expiry = selected.reduce(key.x509.expiryDate) { min($0, $1.expirationDate) }
         return VioletSignedApp(url: result, name: app.name, bundle: app.bundleIdentifier,

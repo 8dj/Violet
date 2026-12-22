@@ -528,6 +528,9 @@ private extension FeaturedViewController
     
     func install(_ storeApp: StoreApp, at indexPath: IndexPath, progressUpdateHandler: @escaping (Progress) -> Void)
     {
+        #if os(iOS)
+        violetDownload(storeApp)
+        #else
         InstallAppDialog.present(storeApp: storeApp, from: self) { [weak self] in
             guard let self else { return }
             let previousProgress = AppManager.shared.installationProgress(for: storeApp)
@@ -577,6 +580,7 @@ private extension FeaturedViewController
                 }
             }
         }
+        #endif
     }
     
     func open(_ installedApp: InstalledApp)

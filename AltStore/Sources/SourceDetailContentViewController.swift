@@ -299,6 +299,9 @@ private extension SourceDetailContentViewController
     @MainActor
     func downloadApp(_ storeApp: StoreApp, sender: PillButton) async
     {
+        #if os(iOS)
+        violetDownload(storeApp)
+        #else
         let confirmed = await withCheckedContinuation { continuation in
             InstallAppDialog.present(storeApp: storeApp, from: self) {
                 continuation.resume(returning: true)
@@ -346,6 +349,7 @@ private extension SourceDetailContentViewController
                 self.collectionView.reloadItems(at: [indexPath])
             }
         }
+        #endif
     }
     
     func open(_ installedApp: InstalledApp)

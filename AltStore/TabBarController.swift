@@ -36,6 +36,7 @@ final class TabBarController: UITabBarController
     private var initialSegue: (identifier: String, sender: Any?)?
     
     private var _viewDidAppear = false
+    private var imports = [URL]()
     
     private var sourcesViewController: SourcesViewController!
     private var badgeObservations = [NSKeyValueObservation]()
@@ -133,6 +134,9 @@ final class TabBarController: UITabBarController
         debugLog("[TabBarController] viewDidAppear() — TabBarController is now visible")
         
         _viewDidAppear = true
+        #if os(iOS)
+        presentNextImport()
+        #endif
         
         self.showSidebarOnLaunchIfPossible()
         self.installSentinelIfNeeded()
@@ -203,13 +207,26 @@ private extension TabBarController
         self.select(.myApps)
         #if os(iOS)
         if let url = notification.userInfo?[AppDelegate.importAppDeepLinkURLKey] as? URL {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.presentedViewController == nil else { return }
-                self.present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true)
-            }
+            imports.append(url)
+            presentNextImport()
         }
         #endif
     }
+
+    #if os(iOS)
+    private func presentNextImport() {
+        guard !imports.isEmpty, viewIfLoaded?.window != nil else { return }
+        guard presentedViewController == nil, selectedViewController?.presentedViewController == nil,
+              UIApplication.shared.applicationState == .active else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in self?.presentNextImport() }
+            return
+        }
+        let url = imports.removeFirst()
+        present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true) { [weak self] in
+            self?.presentNextImport()
+        }
+    }
+    #endif
 
     @objc func openErrorLog(_ notification: Notification)
     {

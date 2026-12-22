@@ -556,6 +556,9 @@ private extension BrowseViewController
     
     func install(_ app: StoreApp, at indexPath: IndexPath, progressUpdateHandler: @escaping (Progress) -> Void)
     {
+        #if os(iOS)
+        violetDownload(app)
+        #else
         InstallAppDialog.present(storeApp: app, from: self) { [weak self] in
             guard let self else { return }
             let previousProgress = AppManager.shared.installationProgress(for: app)
@@ -605,6 +608,7 @@ private extension BrowseViewController
                 }
             }
         }
+        #endif
     }
     
     func open(_ installedApp: InstalledApp)
