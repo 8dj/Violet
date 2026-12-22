@@ -21,6 +21,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "0.8.0",
+          "date": "2026-12-22T20:16:28Z",
+          "localizedDescription": "Beta 10\n\n• My Apps is SideStore's screen again. Tap + to sign and install.\n• Violet can host installs itself, with a one-time profile.\n• New Settings, with certificates inside.\n• Violet has its own source.\n• Installing from sources is one tap, and sources load more reliably.",
+          "downloadURL": "https://github.com/8dj/Violet/releases/download/violet-v0.8.0-beta.10/Violet-Beta-10-NoWidget.ipa",
+          "size": 14994715,
+          "sha256": "c9acca62a7ecc3a90ac7dd582d2d59843b1a55f44ea8929bb8275fefaaa488e6",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.7.0",
           "date": "2026-12-22T16:21:56Z",
           "localizedDescription": "Beta 9.",
