@@ -288,9 +288,32 @@ struct VioletHome: View {
         Task { @MainActor in
             items = await Task.detached(priority: .userInitiated) { VioletLibrary.list() }.value
             updates = VioletUpdates.apps(items)
+            #if targetEnvironment(simulator)
+            demo()
+            #endif
         }
     }
 }
+
+#if targetEnvironment(simulator)
+private extension VioletHome {
+    /// Opens a chosen screen for automated screenshots. Not compiled into device builds.
+    func demo() {
+        guard let screen = UserDefaults.standard.string(forKey: "violetScreen"), panel == nil else { return }
+        error = ""
+        vault = .init(saved: VioletIdentity(key: Data([1]), profiles: [], label: "Apple Distribution: Example Developer (TEAM123456)",
+                                            expires: Date().addingTimeInterval(200 * 86400)))
+        switch screen {
+        case "sign": if let item = items.first(where: { $0.expiry == nil }) { panel = .sign([item]) }
+        case "install": if let item = items.first(where: { $0.expiry != nil }) { panel = .install(item) }
+        case "detail": if let item = items.first(where: { $0.expiry != nil }) { panel = .detail(item) }
+        case "certificates": panel = .certificates
+        default: break
+        }
+        UserDefaults.standard.removeObject(forKey: "violetScreen")
+    }
+}
+#endif
 
 extension VioletRecord {
     /// A named copy, so other apps see the app's name instead of App.ipa.

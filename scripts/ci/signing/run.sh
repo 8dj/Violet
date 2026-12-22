@@ -6,6 +6,7 @@ work="$(mktemp -d)"; cd "$work"
 cp "$root"/AltStore/Violet/{Signing,VioletIdentity,VioletTweaks,VioletServer}.swift "$here/Sources/SigningCheck/"
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout key.pem -out cert.pem \
+  -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" -addext "basicConstraints=critical,CA:false" \
   -subj "/UID=TESTTEAM01/CN=Apple Distribution: Violet Test (TESTTEAM01)/OU=TESTTEAM01/O=Violet Test/C=US" 2>/dev/null
 openssl pkcs12 -export -inkey key.pem -in cert.pem -out test.p12 -passout pass:test
 openssl x509 -in cert.pem -outform der -out cert.der
@@ -57,6 +58,8 @@ swift run --package-path "$here" SigningCheck "$work"
 # The Mac's own tool must agree that nothing changed after signing. A test certificate isn't trusted, so ignore only that.
 for item in "Signed.app/Frameworks/tweak.dylib" "Signed.app/PlugIns/Share.appex" "Signed.app"; do
   text="$(codesign --verify --strict --verbose=4 "$item" 2>&1 || true)"; echo "$text"
+  # Any answer other than "fine" or "untrusted" is a failure, including ones this script does not know.
+  echo "$text" | grep -qiE "NOT_TRUSTED|valid on disk" || { echo "codesign rejected $item"; exit 1; }
   if echo "$text" | grep -qiE "invalid signature|modified|missing|altered|not signed|unsealed|malformed"; then echo "codesign rejected $item"; exit 1; fi
 done
 codesign -dvv Signed.app 2>&1 | grep "TeamIdentifier=TESTTEAM01"

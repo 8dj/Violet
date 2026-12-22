@@ -1,0 +1,28 @@
+name: Violet screenshots
+on:
+  push:
+    branches: ['build/violet-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: violet-screens-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  screens:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Photograph the main screens in the simulator
+        run: python3 scripts/ci/screens.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Violet-screenshots
+          path: screens/*.png

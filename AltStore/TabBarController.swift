@@ -126,6 +126,10 @@ final class TabBarController: UITabBarController
         self.sourcesViewController = sourcesNavigationController.viewControllers.first as? SourcesViewController
         
         self.configureSidebarIfNeeded()
+        #if targetEnvironment(simulator)
+        let tab = UserDefaults.standard.integer(forKey: "violetTab")
+        if tab > 0 { self.selectedIndex = tab }
+        #endif
     }
     
     override func viewWillAppear(_ animated: Bool)
