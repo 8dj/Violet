@@ -1,7 +1,7 @@
 name: Violet screenshots
 on:
   push:
-    branches: ['build/violet-*']
+    branches: ['screens/*']
   workflow_dispatch:
 permissions:
   contents: read
