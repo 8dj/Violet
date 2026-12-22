@@ -152,7 +152,8 @@ enum VioletSigning {
         let team = ALTTeam(identifier: main.teamIdentifier, name: main.teamName, type: .unknown)
         let signer = ALTSigner(team: team, certificate: key)
         try await signer.signApp(at: url, provisioningProfiles: selected)
-        try Task.checkCancellation()\n        let output = try fm.zipAppBundle(at: url)
+        try Task.checkCancellation()
+        let output = try fm.zipAppBundle(at: url)
         let saved = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: saved, withIntermediateDirectories: true)
         let label = (app.name + "-" + app.version).filter { $0.isLetter || $0.isNumber || "-_.".contains($0) }

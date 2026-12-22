@@ -22,6 +22,7 @@ jobs:
           xcode-version: latest-stable
       - name: Check signing drafts, identity migration and launch policy
         run: |
+          xcrun swiftc -frontend -parse -target arm64-apple-ios15.0 AltStore/Violet/*.swift AltWidget/AltWidgetBundle.swift
           xcrun swiftc AltStore/Violet/VioletIdentity.swift AltStore/Violet/VioletLaunchPolicy.swift scripts/ci/VioletLaunchChecks.swift -o "$RUNNER_TEMP/check-launch"
           "$RUNNER_TEMP/check-launch"
       - name: Build Violet with SideStore features
