@@ -1,0 +1,64 @@
+name: Publish Violet Beta 7
+on:
+  push:
+    branches: [publish/violet-beta-7]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    if: github.repository == '8dj/Violet'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check and package build 0706
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 8dj/Violet
+        run: |
+          set -euo pipefail
+          gh api repos/8dj/Violet/actions/artifacts/17522711302/zip > build.zip
+          echo '72a61ac9b4f7033f82bf58f39efb2e6f847835eaa655e389fe8504e1fd737caa  build.zip' | sha256sum -c -
+          unzip build.zip Violet.ipa
+          mv Violet.ipa Violet-Beta-7.ipa
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          full = 'Violet-Beta-7.ipa'
+          lite = 'Violet-Beta-7-NoWidget.ipa'
+          plugins = 'Payload/SideStore.app/PlugIns/'
+          with ZipFile(full) as z:
+              import plistlib
+              info = plistlib.loads(z.read("Payload/SideStore.app/Info.plist"))
+              assert info["CFBundleDisplayName"] == "Violet"
+              assert int(info["CFBundleVersion"]) == 706
+              assert z.testzip() is None
+              assert {f.split('/')[3] for f in z.namelist() if f.startswith(plugins) and f!=plugins} == {'AltWidgetExtension.appex'}
+              with ZipFile(lite,'w') as w:
+                  for i in z.infolist():
+                      if not i.filename.startswith(plugins):
+                          w.writestr(i,z.read(i))
+          with ZipFile(full) as z, ZipFile(lite) as w:
+              assert w.testzip() is None
+              assert set(w.namelist()) == {f for f in z.namelist() if not f.startswith(plugins)}
+              assert all(w.read(f)==z.read(f) for f in w.namelist())
+              assert not any('.appex/' in f for f in w.namelist())
+          PY
+          sha256sum *.ipa
+      - name: Publish both IPAs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 8dj/Violet
+        run: |
+          gh release create violet-v0.7.0-beta.7 Violet-Beta-7-NoWidget.ipa Violet-Beta-7.ipa \
+            --target 6383e12f83877c0fb12d4d6f9864bed849f4ce08 --prerelease \
+            --title 'Violet 0.7.0 Beta 7' \
+            --notes 'Build 0706 for iOS 15 and later. Sign the IPA before installing.
+
+          **Choose Violet-Beta-7-NoWidget.ipa** if you have one provisioning profile. Choose Violet-Beta-7.ipa if you can also provision the widget.
+
+          **Beta 7 uses certificate signing only.** Violet no longer offers Apple ID sign-in, device pairing, direct installation or automatic refresh.
+
+          - In My Apps, sign an IPA with a P12 certificate and a matching provisioning profile. Export to Files and install separately.
+          - To request JIT for an installed, debuggable app, enter its bundle ID or reuse the last signed ID. Violet opens StikDebug, which must be installed and configured separately and may require its own pairing.
+          - The GitHub button now opens [8dj/Violet](https://github.com/8dj/Violet). Other social buttons were removed.
+
+          Both archives passed verification. Signing and the StikDebug handoff still need testing on a physical iPhone.'
