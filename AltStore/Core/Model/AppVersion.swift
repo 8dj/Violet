@@ -98,8 +98,21 @@ public class AppVersion: BaseEntity, Decodable
             self.date = try container.decode(Date.self, forKey: .date)
             self.localizedDescription = try container.decodeIfPresent(String.self, forKey: .localizedDescription)
             
-            self.downloadURL = try container.decode(URL.self, forKey: .downloadURL)
-            self.size = try container.decode(Int64.self, forKey: .size)
+            if let url = try? container.decode(URL.self, forKey: .downloadURL) {
+                self.downloadURL = url
+            } else {
+                // Some sources leave spaces or other characters unescaped.
+                let text = try container.decode(String.self, forKey: .downloadURL).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let safe = text.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed.union(CharacterSet(charactersIn: "%#"))), let url = URL(string: safe) else {
+                    throw DecodingError.dataCorruptedError(forKey: .downloadURL, in: container, debugDescription: "The download link is invalid.")
+                }
+                self.downloadURL = url
+            }
+            
+            // The size is only shown to people, so a missing or oddly typed one shouldn't hide the app.
+            self.size = (try? container.decode(Int64.self, forKey: .size))
+                ?? (try? container.decode(Double.self, forKey: .size)).map { Int64($0) }
+                ?? (try? container.decode(String.self, forKey: .size)).flatMap { Int64($0) } ?? 0
             
             self.sha256 = try container.decodeIfPresent(String.self, forKey: .sha256)?.lowercased()
             self._minOSVersion = try container.decodeIfPresent(String.self, forKey: .minOSVersion)
@@ -228,5 +241,32 @@ public extension AppVersion
         }
 
         return true
+    }
+}
+
+/// Decodes a list item by item. One broken entry in a source no longer hides everything else in it.
+struct LossyList<Item: Decodable>: Decodable
+{
+    private struct Entry: Decodable
+    {
+        var item: Item?
+        var error: Error?
+        
+        init(from decoder: Decoder) throws
+        {
+            do { self.item = try Item(from: decoder) }
+            catch { self.error = error }
+        }
+    }
+    
+    let items: [Item]
+    
+    init(from decoder: Decoder) throws
+    {
+        let entries = try [Entry](from: decoder)
+        self.items = entries.compactMap { $0.item }
+        
+        // Nothing usable is a real problem, so report what went wrong.
+        if self.items.isEmpty, let error = entries.lazy.compactMap({ $0.error }).first { throw error }
     }
 }

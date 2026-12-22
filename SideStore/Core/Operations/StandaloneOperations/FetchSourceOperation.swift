@@ -131,6 +131,18 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
                 return date
             }
             
+            // With fractions of a second.
+            self.dateFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = self.dateFormatter.date(from: text) {
+                return date
+            }
+            
+            // Anything else that at least starts with a day.
+            self.dateFormatter.formatOptions = [.withFullDate]
+            if let date = self.dateFormatter.date(from: String(text.prefix(10))) {
+                return date
+            }
+            
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Date is in invalid format.")
         })
         
@@ -208,6 +220,7 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
                 version.managedObjectContext?.delete(version)
             }
             
+            #if !os(iOS)
             for permission in app.permissions where permission.type == .privacy {
                 // Privacy permissions MUST have a usage description.
                 guard permission.usageDescription != nil else { throw SourceError.missingPermissionUsageDescription(for: permission.permission, app: app, source: source) }
@@ -217,6 +230,7 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
                 // All iPad screenshots MUST have an explicit size.
                 guard screenshot.size != nil else { throw SourceError.missingScreenshotSize(for: screenshot, source: source) }
             }
+            #endif
             
             #if MARKETPLACE
             guard app.marketplaceID != nil else { throw SourceError.marketplaceRequired(source: source) }

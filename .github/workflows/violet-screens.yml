@@ -20,7 +20,12 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - name: Photograph the main screens in the simulator
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/DD
+          key: violet-simulator-${{ github.run_id }}
+          restore-keys: violet-simulator-
+      - name: Test Violet in the simulator and photograph its screens
         run: python3 scripts/ci/screens.py
       - uses: actions/upload-artifact@v4
         with:

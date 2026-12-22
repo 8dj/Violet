@@ -1,29 +1,44 @@
 import Foundation
 import Network
+import Security
 
-/// Serves one signed IPA to iOS over this device's loopback address only.
+/// Hands one signed IPA to iOS over this device's loopback address only.
+/// With a trusted chain, the manifest and the app both travel over HTTPS and nothing leaves the device.
 final class VioletServer: @unchecked Sendable {
-    enum Event: Sendable { case sending(Double), sent, failed }
-    private let file: URL
+    enum Event: Sendable { case sending(Double), sent, failed, closed }
+    private let file: URL?
     private let size: UInt64
+    private let chain: VioletTrust.Chain?
     private let token = UUID().uuidString
     private let queue = DispatchQueue(label: "com.8dj.Violet.install")
-    private var listener: NWListener?
-    private var page = Data()
+    private var listeners = [NWListener]()
+    private var page = Data(), manifestData = Data(), profileData = Data()
     private let report: @Sendable (Event) -> Void
 
-    init(file: URL, report: @escaping @Sendable (Event) -> Void) throws {
+    init(file: URL?, chain: VioletTrust.Chain? = nil, report: @escaping @Sendable (Event) -> Void = { _ in }) throws {
         self.file = file
+        self.chain = chain
         self.report = report
-        size = UInt64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-        guard size > 0 else { throw VioletError("The signed IPA is missing.") }
+        size = UInt64(try file?.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+        guard file == nil || size > 0 else { throw VioletError("The signed app is missing.") }
     }
 
-    var base = URL(string: "http://127.0.0.1")!
-    var package: URL { base.appendingPathComponent(token).appendingPathComponent("app.ipa") }
-    var start: URL { base.appendingPathComponent(token).appendingPathComponent("install") }
+    private(set) var base = URL(string: "http://127.0.0.1")!
+    private(set) var secure: URL?
+    private func address(_ root: URL, _ name: String) -> URL { root.appendingPathComponent(token).appendingPathComponent(name) }
+    var package: URL { address(secure ?? base, "app.ipa") }
+    var localManifest: URL? { secure.map { address($0, "manifest.plist") } }
+    var profile: URL { address(base, "Violet.mobileconfig") }
+    var start: URL { address(base, "install") }
 
-    /// iOS only accepts the manifest over trusted HTTPS, so a small web service returns it.
+    static func manifest(package: URL, bundle: String, name: String, version: String) throws -> Data {
+        try PropertyListSerialization.data(fromPropertyList: ["items": [[
+            "assets": [["kind": "software-package", "url": package.absoluteString]],
+            "metadata": ["bundle-identifier": bundle, "bundle-version": version, "kind": "software", "title": name]
+        ]]], format: .xml, options: 0)
+    }
+
+    /// The alternative to a trusted chain: a small web service returns the manifest over HTTPS.
     static func manifest(service: String, package: URL, bundle: String, name: String, version: String) throws -> URL {
         guard var parts = URLComponents(string: service), parts.scheme == "https", parts.host?.isEmpty == false else {
             throw VioletError("The install service must be an HTTPS address.")
@@ -43,10 +58,24 @@ final class VioletServer: @unchecked Sendable {
     }
 
     func run() async throws {
-        let options = NWParameters.tcp
+        let port = try await listen(.tcp)
+        guard let url = URL(string: "http://127.0.0.1:\(port)") else { throw VioletError("Couldn’t start the installer.") }
+        base = url
+        guard let chain else { return }
+        let tls = NWProtocolTLS.Options()
+        guard let identity = sec_identity_create_with_certificates(chain.identity, [chain.root] as CFArray) else {
+            throw VioletError("Couldn’t start the secure installer.")
+        }
+        sec_protocol_options_set_local_identity(tls.securityProtocolOptions, identity)
+        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+        let securePort = try await listen(NWParameters(tls: tls))
+        secure = URL(string: "https://127.0.0.1:\(securePort)")
+    }
+
+    private func listen(_ options: NWParameters) async throws -> UInt16 {
         options.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: options)
-        self.listener = listener
+        listeners.append(listener)
         listener.newConnectionHandler = { [weak self] in self?.accept($0) }
         let once = Once()
         let port: UInt16 = try await withCheckedThrowingContinuation { next in
@@ -60,9 +89,12 @@ final class VioletServer: @unchecked Sendable {
             }
             listener.start(queue: queue)
         }
-        guard port != 0, let url = URL(string: "http://127.0.0.1:\(port)") else { throw VioletError("Couldn’t start the installer.") }
-        base = url
+        guard port != 0 else { throw VioletError("Couldn’t start the installer.") }
+        return port
     }
+
+    func setManifest(_ data: Data) { queue.sync { manifestData = data } }
+    func setProfile(_ data: Data) { queue.sync { profileData = data } }
 
     func setPrompt(_ link: String) {
         let safe = link.replacingOccurrences(of: "&", with: "&amp;")
@@ -75,7 +107,7 @@ final class VioletServer: @unchecked Sendable {
         queue.sync { page = Data(html.utf8) }
     }
 
-    func stop() { listener?.cancel(); listener = nil }
+    func stop() { listeners.forEach { $0.cancel() }; listeners = [] }
 
     private final class Once: @unchecked Sendable {
         private let lock = NSLock()
@@ -106,7 +138,11 @@ final class VioletServer: @unchecked Sendable {
         switch words[1] {
         case "/\(token)/install":
             send(connection, "200 OK", "text/html; charset=utf-8", UInt64(page.count), head ? nil : page)
-        case "/\(token)/app.ipa":
+        case "/\(token)/manifest.plist" where !manifestData.isEmpty:
+            send(connection, "200 OK", "text/xml; charset=utf-8", UInt64(manifestData.count), head ? nil : manifestData)
+        case "/\(token)/Violet.mobileconfig" where !profileData.isEmpty:
+            send(connection, "200 OK", "application/x-apple-aspen-config", UInt64(profileData.count), head ? nil : profileData)
+        case "/\(token)/app.ipa" where file != nil:
             var from: UInt64 = 0, to = size - 1, partial = false
             if let line = lines.first(where: { $0.lowercased().hasPrefix("range: bytes=") }) {
                 let range = line.dropFirst(13).split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
@@ -119,7 +155,7 @@ final class VioletServer: @unchecked Sendable {
             let extra = partial ? "Content-Range: bytes \(from)-\(to)/\(size)\r\n" : ""
             let text = header(partial ? "206 Partial Content" : "200 OK", "application/octet-stream", to - from + 1, extra)
             guard !head else { return close(connection, text) }
-            guard let handle = try? FileHandle(forReadingFrom: file), (try? handle.seek(toOffset: from)) != nil else {
+            guard let file, let handle = try? FileHandle(forReadingFrom: file), (try? handle.seek(toOffset: from)) != nil else {
                 return finish(connection, "404 Not Found")
             }
             connection.send(content: text, completion: .contentProcessed { [weak self] error in

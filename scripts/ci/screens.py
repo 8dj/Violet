@@ -1,13 +1,25 @@
-"""Builds Violet for the simulator, fills it with demo data and photographs its main screens."""
-import base64, json, os, plistlib, shutil, subprocess, sys, time, uuid
+"""Builds Violet for the simulator, signs and installs test apps through its real code, checks the
+on-device HTTPS server, and photographs the main screens."""
+import base64, json, os, plistlib, shutil, subprocess, sys, time, zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 work = Path(os.environ["RUNNER_TEMP"])
+problems = []
 
 
 def run(*args, check=True):
-    return subprocess.run([str(a) for a in args], check=check, capture_output=True, text=True).stdout
+    done = subprocess.run([str(a) for a in args], capture_output=True, text=True)
+    if check and done.returncode:
+        print("command failed:", args, done.stdout[-1500:], done.stderr[-1500:])
+        sys.exit(1)
+    return done.stdout
+
+
+def expect(ok, text):
+    print(("ok: " if ok else "FAILED: ") + text, flush=True)
+    if not ok:
+        problems.append(text)
 
 
 os.chdir(root)
@@ -15,29 +27,79 @@ subprocess.run("git -C Dependencies/SideSign apply ../../scripts/violet-wildcard
 devices = json.loads(run("xcrun", "simctl", "list", "devices", "available", "-j"))["devices"]
 phones = [d for runtime in sorted(devices) for d in devices[runtime] if "iPhone" in d["name"]]
 phone = next((d for d in reversed(phones) if d["name"].endswith("Pro")), phones[-1])
-print("Using", phone["name"])
+print("Using", phone["name"], next(r for r in devices if phone in devices[r]))
 udid = phone["udid"]
 subprocess.run(["xcrun", "simctl", "boot", udid])
+start = time.time()
 with open(work / "sim.log", "w") as log:
-    code = subprocess.call(["xcodebuild", "-project", "AltStore.xcodeproj", "-scheme", "SideStore", "-configuration", "Release", "-sdk",
+    code = subprocess.call(["xcodebuild", "-project", "AltStore.xcodeproj", "-scheme", "SideStore", "-configuration", "Debug", "-sdk",
                             "iphonesimulator", "-destination", f"id={udid}", "-derivedDataPath", str(work / "DD"), "CODE_SIGN_IDENTITY=-",
-                            "CODE_SIGNING_REQUIRED=NO", "DEVELOPMENT_TEAM=XYZ0123456", "ORG_IDENTIFIER=com.SideStore", "build"], stdout=log, stderr=log)
+                            "DEVELOPMENT_TEAM=XYZ0123456", "ORG_IDENTIFIER=com.SideStore", "AD_HOC_CODE_SIGNING_ALLOWED=YES", "COMPILER_INDEX_STORE_ENABLE=NO",
+                            "-skipPackagePluginValidation", "-skipMacroValidation", "build"], stdout=log, stderr=log)
+print("build took", int(time.time() - start), "s")
 if code:
     lines = (work / "sim.log").read_text(errors="replace").splitlines()
-    for line in sorted({l for l in lines if ": error:" in l or l.startswith(("error:", "ld:"))})[:30]:
+    for line in sorted({l for l in lines if ": error:" in l or l.startswith(("error:", "ld:"))})[:60]:
         print("::error::" + line[:400])
     print("\n".join(l[:300] for l in lines[-15:]))
     sys.exit(1)
-app = next((work / "DD/Build/Products/Release-iphonesimulator").glob("*.app"))
+app = next((work / "DD/Build/Products/Debug-iphonesimulator").glob("*.app"))
 bundle = plistlib.loads((app / "Info.plist").read_bytes())["CFBundleIdentifier"]
+expect((app / "Acknowledgements.txt").exists(), "acknowledgements are in the app")
+
+# A throwaway certificate, profile and three small apps.
+lab = work / "lab"
+shutil.rmtree(lab, ignore_errors=True)
+lab.mkdir()
+os.chdir(lab)
+subprocess.run("""openssl req -x509 -newkey rsa:2048 -nodes -days 300 -keyout key.pem -out cert.pem \
+  -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" -addext "basicConstraints=critical,CA:false" \
+  -subj "/UID=TESTTEAM01/CN=Apple Development: Violet Test (TESTTEAM01)/OU=TESTTEAM01/O=Violet Test/C=US" 2>/dev/null
+openssl pkcs12 -export -inkey key.pem -in cert.pem -out test.p12 -passout pass:test
+openssl x509 -in cert.pem -outform der -out cert.der
+echo 'int main(void){return 0;}' > app.c && xcrun clang app.c -Wl,-headerpad,0x400 -o App""", shell=True, check=True)
+import datetime as d, uuid
+now = d.datetime.now(d.timezone.utc).replace(tzinfo=None, microsecond=0)
+profile = {"Name": "Test", "UUID": str(uuid.uuid4()).upper(), "TeamIdentifier": ["TESTTEAM01"], "TeamName": "Violet Test", "CreationDate": now - d.timedelta(days=1),
+           "ExpirationDate": now + d.timedelta(days=214), "ProvisionedDevices": ["TEST"], "DeveloperCertificates": [Path("cert.der").read_bytes()],
+           "Entitlements": {"application-identifier": "TESTTEAM01.*", "com.apple.developer.team-identifier": "TESTTEAM01", "get-task-allow": True, "keychain-access-groups": ["TESTTEAM01.*"]}}
 run("xcrun", "simctl", "bootstatus", udid, "-b")
 run("xcrun", "simctl", "install", udid, app)
-run("xcrun", "simctl", "ui", udid, "appearance", "dark")
-run("xcrun", "simctl", "status_bar", udid, "override", "--time", "9:41", "--batteryLevel", "100")
-run("xcrun", "simctl", "launch", udid, bundle, check=False)
-time.sleep(12)
+box = Path(run("xcrun", "simctl", "get_app_container", udid, bundle, "data").strip())
+test = box / "Documents/VioletTest"
+test.mkdir(parents=True, exist_ok=True)
+(test / "good.mobileprovision").write_bytes(b"\x30\x80" + plistlib.dumps(profile) + b"\x00")
+shutil.copy("test.p12", test)
+icons = root / "AltStore/Resources/Icons.xcassets/Modern"
+for file, name, ident, version, icon in [("A", "Notes Plus", "com.example.notes", "2.4.1", "Sky"), ("B", "Pixel Player", "com.example.player", "1.9", "Starburst"),
+                                         ("C", "Chess Club", "com.example.chess", "3.1", "Vista")]:
+    info = {"CFBundleIdentifier": ident, "CFBundleExecutable": "App", "CFBundleName": name, "CFBundleDisplayName": name, "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": version, "CFBundleVersion": "12", "MinimumOSVersion": "15.0", "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon60x60"]}}}
+    with zipfile.ZipFile(test / f"{file}.ipa", "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("Payload/App.app/Info.plist", plistlib.dumps(info))
+        z.write("App", "Payload/App.app/App")
+        z.write(icons / f"{icon}.imageset/{icon}.png", "Payload/App.app/AppIcon60x60@2x.png")
+
 out = root / "screens"
 out.mkdir(exist_ok=True)
+
+
+def launch(*args, wait=8):
+    run("xcrun", "simctl", "terminate", udid, bundle, check=False)
+    (test / "result.txt").unlink(missing_ok=True)
+    run("xcrun", "simctl", "launch", udid, bundle, "-violetFakeInstall", "YES", *args)
+    text = ""
+    for _ in range(90):
+        time.sleep(1)
+        text = (test / "result.txt").read_text() if (test / "result.txt").exists() else ""
+        if text.endswith("done"):
+            break
+    else:
+        expect(False, f"Violet finished launching with {args}")
+    time.sleep(wait)
+    if len(text) > 4:
+        print(text, flush=True)
+    return text
 
 
 def shoot(name):
@@ -48,33 +110,49 @@ def shoot(name):
     print(f"SHOT {name} " + base64.b64encode(small.read_bytes()).decode(), flush=True)
 
 
-shoot("welcome")
-data = Path(run("xcrun", "simctl", "get_app_container", udid, bundle, "data").strip())
-library = data / "Library/Application Support/VioletLibrary"
-icons = root / "AltStore/Resources/Icons.xcassets/Modern"
-now = time.time() - 978307200
-for i, (name, ident, version, size, days, icon, star) in enumerate([
-    ("Notes Plus", "com.example.notes", "2.4.1", 48_300_000, 200, "Sky", True), ("Pixel Player", "com.example.player", "1.9", 112_000_000, None, "Starburst", False),
-    ("Emulator", "com.example.emulator", "4.0.2", 63_500_000, 9, "Vista", False), ("Chess Club", "com.example.chess", "3.1", 27_900_000, None, "Storm", False)]):
-    folder = library / str(uuid.uuid4()).upper()
-    folder.mkdir(parents=True)
-    (folder / "App.ipa").write_bytes(b"demo" * 1000)
-    shutil.copy(icons / f"{icon}.imageset/{icon}.png", folder / "Icon.png")
-    record = {"id": folder.name, "name": name, "bundle": ident, "version": version, "date": now - i * 60, "size": size, "extensions": [ident + ".widget"],
-              "details": "Build 12 · iOS 15.0+", "favorite": star}
-    if days:
-        record.update(expiry=now + days * 86400 + 3600, debug=False, install=True, origin=ident,
-                      notes=["Removed: 1 app extension", "Not included in your profile: push notifications"])
-    (folder / "info.json").write_text(json.dumps(record))
-for name, args in [("home", ["-violetScreen", "home"]), ("sign", ["-violetScreen", "sign"]), ("install", ["-violetScreen", "install"]),
-                   ("detail", ["-violetScreen", "detail"]), ("certificates", ["-violetScreen", "certificates"]),
-                   ("sources", ["-violetTab", "1"]), ("browse", ["-violetTab", "2"]), ("settings", ["-violetTab", "3"])]:
-    run("xcrun", "simctl", "terminate", udid, bundle, check=False)
-    run("xcrun", "simctl", "launch", udid, bundle, "-hasCompletedOnboarding", "YES", *args)
-    time.sleep(10)
+run("xcrun", "simctl", "ui", udid, "appearance", "dark")
+run("xcrun", "simctl", "status_bar", udid, "override", "--time", "9:41", "--batteryLevel", "100")
+launch()
+shoot("01-empty")
+text = launch("-violetSeed", "YES")
+shoot("02-apps")
+expect(text.count("ok: ") == 4 and "FAILED" not in text, "three apps signed, installed and refreshed through Violet's own code")
+expect("com.example.notes True" in text, "Violet keeps its copy of each app")
+text = launch("-violetSource", "YES", "-violetTab", "1")
+shoot("03-sources")
+expect("source: Violet" in text and "error=none" in text, "Violet's own source loads")
+
+text = launch("-violetServe", "YES", "-violetTab", "3", "-violetScreen", "method")
+shoot("04-method")
+urls = dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
+expect(urls.get("trusted") == "false", "a new certificate isn't trusted yet")
+expect(urls.get("valid with its own root") == "true", "the certificate chain is valid")
+if "manifest" in urls:
+    subprocess.run(["openssl", "x509", "-inform", "der", "-in", test / "root.cer", "-out", "root.pem"], check=True)
+    print(run("openssl", "x509", "-in", "root.pem", "-noout", "-text", check=False)[:1400])
+    got = subprocess.run(["curl", "-sS", "--cacert", "root.pem", urls["manifest"]], capture_output=True)
+    print(got.stdout.decode(errors="replace")[:900], got.stderr.decode()[:500])
+    item = plistlib.loads(got.stdout)["items"][0] if got.stdout else {}
+    expect(bool(item) and item["assets"][0]["url"] == urls["package"], "manifest served over trusted HTTPS")
+    got = subprocess.run(["curl", "-sS", "--cacert", "root.pem", urls["package"]], capture_output=True)
+    expect(got.stdout == (test / "A.ipa").read_bytes(), "IPA served over trusted HTTPS")
+    refused = subprocess.run(["curl", "-sS", urls["manifest"]], capture_output=True)
+    expect(refused.returncode != 0, "HTTPS is refused without the profile")
+    got = subprocess.run(["curl", "-sSi", urls["profile"]], capture_output=True).stdout
+    expect(b"application/x-apple-aspen-config" in got and b"com.apple.security.root" in got, "profile download works")
+    run("xcrun", "simctl", "keychain", udid, "add-root-cert", test / "root.cer")
+    text = launch("-violetServe", "YES", "-violetTab", "3", "-violetScreen", "method")
+    expect("trusted: true" in text, "Violet notices once the profile is trusted")
+    shoot("05-method-ready")
+for name, args in [("06-setup", ["-violetScreen", "setup"]), ("07-options", ["-violetScreen", "options"]), ("08-error", ["-violetScreen", "error"]),
+                   ("09-browse", ["-violetTab", "2"]), ("10-detail", ["-violetTab", "2", "-violetScreen", "detail"]), ("11-settings", ["-violetTab", "3"]),
+                   ("12-certificates", ["-violetTab", "3", "-violetScreen", "certificates"]), ("13-icons", ["-violetTab", "3", "-violetScreen", "icons"])]:
+    launch(*args, wait=3)
     shoot(name)
 run("xcrun", "simctl", "ui", udid, "appearance", "light")
-run("xcrun", "simctl", "terminate", udid, bundle, check=False)
-run("xcrun", "simctl", "launch", udid, bundle, "-hasCompletedOnboarding", "YES", "-violetScreen", "home")
-time.sleep(10)
-shoot("home-light")
+for name, args in [("14-apps-light", []), ("15-sources-light", ["-violetTab", "1"]), ("16-settings-light", ["-violetTab", "3"]), ("17-certificates-light", ["-violetTab", "3", "-violetScreen", "certificates"])]:
+    launch(*args, wait=3)
+    shoot(name)
+for text in problems:
+    print("::error::" + text)
+sys.exit(1 if problems else 0)

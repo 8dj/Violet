@@ -29,6 +29,9 @@ check(info["MinimumOSVersion"] as? String == "14.0", "minimum iOS changed")
 check(info["UISupportedDevices"] == nil, "device limit removed")
 check(info["UIFileSharingEnabled"] as? Bool == true, "file sharing on")
 check(!FileManager.default.fileExists(atPath: app.appendingPathComponent("Watch").path), "Watch app removed")
+let schemes = (info["CFBundleURLTypes"] as? [[String: Any]] ?? []).flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+check(schemes == ["demo", "sidestore-com.example.clone"], "old markers replaced, the app's own links kept")
+check((info["UTExportedTypeDeclarations"] as? [[String: Any]])?.last?["UTTypeIdentifier"] as? String == "io.sidestore.Installed.com.example.clone", "installed marker added")
 let bundle = ALTApplication(fileURL: app)!
 check(bundle.appExtensions.map(\.bundleIdentifier) == ["com.example.clone.share"], "covered extension kept and renamed")
 check(bundle.entitlements["application-identifier"] as? String == "TESTTEAM01.com.example.clone", "app entitlement is concrete")
@@ -38,6 +41,17 @@ check(libraries.contains("@executable_path/Frameworks/tweak.dylib") && libraries
 let linked = try VioletMachO.libraries(Data(contentsOf: app.appendingPathComponent("Frameworks/tweak.dylib")))
 check(linked.contains("@loader_path/ellekit.dylib"), "Substrate dependency redirected")
 check(FileManager.default.fileExists(atPath: app.appendingPathComponent("Extra.bundle/info.txt").path), "tweak resources copied")
+
+// Reinstalling starts from the unpacked copy Violet kept.
+let kept = file("kept/App.app")
+var again = VioletOptions()
+again.id = "com.example.clone"
+_ = try await VioletSigning.sign(ipa: app, p12: p12, password: "test", profiles: [good], options: again) { signed in
+    try FileManager.default.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.moveItem(at: signed, to: kept)
+}
+let second = try PropertyListSerialization.propertyList(from: Data(contentsOf: kept.appendingPathComponent("Info.plist")), format: nil) as! [String: Any]
+check((second["UTExportedTypeDeclarations"] as? [[String: Any]])?.count == 1 && second["CFBundleDisplayName"] as? String == "Renamed", "signing again keeps changes and adds nothing twice")
 
 await fails("wrong password") { _ = try await VioletSigning.sign(ipa: file("App.ipa"), p12: p12, password: "no", profiles: [good], options: options) }
 await fails("only an expired profile") { _ = try await VioletSigning.sign(ipa: file("App.ipa"), p12: p12, password: "test", profiles: [old], options: options) }

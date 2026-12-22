@@ -25,17 +25,8 @@ final class LaunchViewController: UIViewController {
         debugLog("[LaunchViewController] viewDidLoad()")
         destinationViewController = storyboard!.instantiateViewController(withIdentifier: "tabBarController") as? TabBarController
 
-        #if !os(tvOS)
-            if !UserDefaults.standard.hasCompletedOnboarding {
-                let hostingController = UIHostingController(rootView: VioletWelcome { [weak self] in
-                    Task { @MainActor in
-                        self?.transitionToMainInterface()
-                    }
-                })
-                embed(child: hostingController)
-                return
-            }
-        #endif
+        // Violet asks for a certificate when the first app is installed, so there is nothing to set up here.
+        UserDefaults.standard.hasCompletedOnboarding = true
 
         let splashHosting = UIHostingController(rootView: SplashView(viewModel: splashViewModel))
         embed(child: splashHosting)

@@ -104,7 +104,7 @@ public class ReleaseTrack: BaseEntity, Decodable
             
             self._track = try container.decode(String.self, forKey: .track)
             
-            let releases = try container.decode([AppVersion].self, forKey: .releases)
+            let releases = try container.decode(LossyList<AppVersion>.self, forKey: .releases).items
             guard releases.count > 0 else
             {
                 throw DecodingError.dataCorruptedError(forKey: .releases, in: container, debugDescription: "At least one version is required in key: releases")

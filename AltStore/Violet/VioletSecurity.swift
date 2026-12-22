@@ -35,17 +35,21 @@ enum VioletSecret {
         }
     }
 
+    /// The password sits in the Keychain on this device only. Face ID is an extra step people can turn on.
     static func remember(_ password: String, for key: Data) throws {
-        guard let acl = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-                                                        .userPresence, nil) else {
-            throw VioletError("Set a device passcode to remember passwords.")
-        }
+        try forget(key)
         var q = query(key)
-        q[kSecAttrAccessControl as String] = acl
+        if UserDefaults.standard.bool(forKey: "violet.askFace") {
+            guard let acl = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil) else {
+                throw VioletError("Set a device passcode to use Face ID with your certificate.")
+            }
+            q[kSecAttrAccessControl as String] = acl
+        } else {
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        }
         q[kSecValueData as String] = Data(password.utf8)
-        let status = SecItemAdd(q as CFDictionary, nil)
-        guard status == errSecSuccess || status == errSecDuplicateItem else {
-            throw VioletError("Keychain could not remember the password. Check the device passcode.")
+        guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else {
+            throw VioletError("The Keychain couldn’t save the password. Unlock your iPhone and try again.")
         }
     }
 
@@ -57,7 +61,7 @@ enum VioletSecret {
             var result: CFTypeRef?
             guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
                   let bytes = result as? Data, let value = String(data: bytes, encoding: .utf8) else {
-                throw VioletError("Password unlock cancelled or unavailable. Retry or forget the saved password and enter it manually.")
+                throw CancellationError()
             }
             return value
         }.value

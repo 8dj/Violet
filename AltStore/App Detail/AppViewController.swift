@@ -636,9 +636,6 @@ extension AppViewController
     
     func downloadApp()
     {
-        #if os(iOS)
-        violetDownload(self.app)
-        #else
         guard self.app.installedApp == nil else { return }
         
         InstallAppDialog.present(storeApp: self.app, from: self) { [weak self] in
@@ -676,7 +673,6 @@ extension AppViewController
                 self.navigationBarDownloadButton.progress = group.progress
             }
         }
-        #endif
     }
     
     func open(_ installedApp: InstalledApp)
@@ -686,9 +682,6 @@ extension AppViewController
     
     func updateApp(_ installedApp: InstalledApp, to version: AppVersion)
     {
-        #if os(iOS)
-        violetDownload(self.app, version: version)
-        #else
         let previousProgress = AppManager.shared.installationProgress(for: installedApp)
         guard previousProgress == nil else {
             //TODO: Handle cancellation
@@ -717,7 +710,6 @@ extension AppViewController
         self.update()
         self.bannerView.button.progress = progress
         self.navigationBarDownloadButton.progress = progress
-        #endif
     }
 }
 

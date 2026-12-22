@@ -35,15 +35,15 @@ class IntentError: NSError, CustomLocalizedStringResourceConvertible, @unchecked
 @available(iOS 17.0, tvOS 17.0, *)
 struct InstallIPAIntent: AppIntent, ProgressReportingIntent
 {
-    static var title: LocalizedStringResource = "Import IPA"
-    static var description = IntentDescription("Save an IPA to your Violet library.")
+    static var title: LocalizedStringResource = "Install IPA"
+    static var description = IntentDescription("Sign and install an IPA with Violet.")
     static var openAppWhenRun = true
 
     @Parameter(title: "IPA File")
     var ipaFile: IntentFile
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Import \(\.$ipaFile)")
+        Summary("Install \(\.$ipaFile)")
     }
 
     init()
@@ -59,7 +59,6 @@ struct InstallIPAIntent: AppIntent, ProgressReportingIntent
             try await DatabaseManager.shared.start()
 
             let temporaryDirectory = FileManager.default.uniqueTemporaryURL()
-            defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
 
             try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
 
@@ -67,8 +66,9 @@ struct InstallIPAIntent: AppIntent, ProgressReportingIntent
             try self.ipaFile.data.write(to: ipaURL)
 
             #if os(iOS)
-            _ = try VioletLibrary.inspect(ipaURL)
-            await MainActor.run { NotificationCenter.default.post(name: .violetLibraryChanged, object: nil) }
+            await MainActor.run {
+                NotificationCenter.default.post(name: AppDelegate.importAppDeepLinkNotification, object: nil, userInfo: [AppDelegate.importAppDeepLinkURLKey: ipaURL])
+            }
             #endif
             return .result()
         }
@@ -136,6 +136,6 @@ struct RefreshAllAppsIntent: AppIntent, CustomIntentMigratedAppIntent, Predictab
     
     func perform() async throws -> some IntentResult & ProvidesDialog
     {
-        return .result(dialog: "Use Violet’s library to sign a new copy. Automatic refresh is unavailable.")
+        return .result(dialog: "Open Violet and tap Refresh All. iOS asks before each install, so this can’t run in the background.")
     }
 }

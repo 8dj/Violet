@@ -48,12 +48,17 @@ public final class ThemeManager: ObservableObject {
     }
 
     private init() {
+        #if os(iOS)
+        // One violet everywhere, which also adapts to light and dark mode.
+        self.primaryColor = .defaultAltPrimary
+        #else
         if let hex = UserDefaults.standard.string(forKey: Self.userDefaultsKey),
            let color = UIColor(hex: hex) {
             self.primaryColor = color
         } else {
             self.primaryColor = UIColor(hex: "#8B5CF6") ?? .defaultAltPrimary
         }
+        #endif
     }
 
     public func resetToDefault() {

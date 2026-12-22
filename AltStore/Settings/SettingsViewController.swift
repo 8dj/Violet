@@ -325,7 +325,7 @@ final class SettingsViewController: UITableViewController
         config.imagePadding = 12
         config.cornerStyle = .large
         let manager = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-            self?.present(UIHostingController(rootView: VioletSignerView(manageOnly: true)), animated: true)
+            self?.navigationController?.pushViewController(UIHostingController(rootView: VioletCertificatesView()), animated: true)
         })
         manager.frame = CGRect(x: 18, y: 10, width: max(0, header.bounds.width - 36), height: 52)
         manager.autoresizingMask = [.flexibleWidth]
@@ -1237,7 +1237,7 @@ extension SettingsViewController
             switch row
             {
             case .healthCheck:
-                let healthCheckView = VioletTools()
+                let healthCheckView = HealthCheckView()
                 let vc = UIHostingController(rootView: healthCheckView)
                 
                 #if !os(tvOS)

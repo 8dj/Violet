@@ -159,17 +159,14 @@ public class Source: BaseEntity, Decodable
             
             if let tintColorHex = try container.decodeIfPresent(String.self, forKey: .tintColor)
             {
-                guard let tintColor = UIColor(hexString: tintColorHex) else {
-                    throw DecodingError.dataCorruptedError(forKey: .tintColor, in: container, debugDescription: "Hex code is invalid.")
-                }
-                
-                self.tintColor = tintColor
+                // A bad colour falls back to the app's own.
+                self.tintColor = UIColor(hexString: tintColorHex)
             }
             
             let userInfo = try container.decodeIfPresent([String: String].self, forKey: .userInfo)
             self.userInfo = userInfo?.reduce(into: [:]) { $0[ALTSourceUserInfoKey($1.key)] = $1.value }
             
-            let apps = try container.decodeIfPresent([StoreApp].self, forKey: .apps) ?? []
+            let apps = try container.decodeIfPresent(LossyList<StoreApp>.self, forKey: .apps)?.items ?? []
             let appsByID = Dictionary(apps.map { ($0.bundleIdentifier, $0) }, uniquingKeysWith: { (a, b) in return a })
             
             for (index, app) in apps.enumerated()
@@ -178,7 +175,7 @@ public class Source: BaseEntity, Decodable
             }
             self._apps = NSMutableOrderedSet(array: apps)
             
-            let newsItems = try container.decodeIfPresent([NewsItem].self, forKey: .news) ?? []
+            let newsItems = (try? container.decodeIfPresent(LossyList<NewsItem>.self, forKey: .news)?.items) ?? []
             for (index, item) in newsItems.enumerated()
             {
                 item.sortIndex = Int32(index)
@@ -361,7 +358,7 @@ public extension Source
     class func makeAltStoreSource(in context: NSManagedObjectContext) -> Source
     {
         let source = Source(context: context)
-        source.name = "Community Apps"
+        source.name = "Violet"
         source.groupID = Source.altStoreGroupIdentifier
         source.identifier = Source.altStoreIdentifier
         try! source.setSourceURL(Source.altStoreSourceURL)

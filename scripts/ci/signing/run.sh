@@ -3,7 +3,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; root="$here/../../.."
 work="$(mktemp -d)"; cd "$work"
-cp "$root"/AltStore/Violet/{Signing,VioletIdentity,VioletTweaks,VioletServer}.swift "$here/Sources/SigningCheck/"
+cp "$root"/AltStore/Violet/{Signing,VioletIdentity,VioletTweaks,VioletServer,VioletTrust}.swift "$here/Sources/SigningCheck/"
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout key.pem -out cert.pem \
   -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" -addext "basicConstraints=critical,CA:false" \
@@ -23,7 +23,7 @@ def info(path,id,exe,**k):
     plistlib.dump({"CFBundleIdentifier":id,"CFBundleExecutable":exe,"CFBundleName":exe,"CFBundleShortVersionString":"1.0","CFBundleVersion":"1","MinimumOSVersion":"17.0",**k},open(path,"wb"))
 import os
 for f in ["Payload/App.app/PlugIns/Share.appex","Payload/App.app/PlugIns/Stray.appex","Payload/App.app/Watch/W.app","deb/Library/MobileSubstrate/DynamicLibraries","deb/Library/Application Support/Extra.bundle"]: os.makedirs(f)
-info("Payload/App.app/Info.plist","com.example.app","App",UISupportedDevices=["iPhone99,1"])
+info("Payload/App.app/Info.plist","com.example.app","App",UISupportedDevices=["iPhone99,1"],CFBundleURLTypes=[{"CFBundleURLSchemes":["demo","sidestore-old"]},{"CFBundleURLSchemes":["sidestore-com.example.app"]}])
 info("Payload/App.app/PlugIns/Share.appex/Info.plist","com.example.app.share","Share")
 info("Payload/App.app/PlugIns/Stray.appex/Info.plist","net.stray.widget","Stray")
 info("Payload/App.app/Watch/W.app/Info.plist","com.example.app.watch","W")

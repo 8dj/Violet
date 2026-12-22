@@ -7,7 +7,6 @@
 //
 
 @preconcurrency import UIKit
-import class SwiftUI.UIHostingController
 
 extension TabBarController
 {
@@ -36,8 +35,9 @@ final class TabBarController: UITabBarController
     private var initialSegue: (identifier: String, sender: Any?)?
     
     private var _viewDidAppear = false
-    private var imports = [URL]()
+    #if os(iOS)
     private var identityFiles = [URL]()
+    #endif
     
     private var sourcesViewController: SourcesViewController!
     private var badgeObservations = [NSKeyValueObservation]()
@@ -104,19 +104,11 @@ final class TabBarController: UITabBarController
         debugLog("[TabBarController] viewDidLoad()")
         
         #if os(iOS)
-        if let navigation = self.viewControllers?[Tab.myApps.rawValue] as? UINavigationController {
-            let home = UIHostingController(rootView: VioletHome())
-            home.title = "My Apps"
-            let menu = [("Import from Files", "folder", "files"), ("Download from Link", "link", "link"),
-                        ("Select Apps", "checkmark.circle", "select"), ("Enable JIT", "bolt", "jit")].map { title, symbol, action in
-                UIAction(title: title, image: UIImage(systemName: symbol)) { _ in
-                    NotificationCenter.default.post(name: .violetMenu, object: action)
-                }
-            }
-            let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: menu))
-            more.accessibilityLabel = "More"
-            home.navigationItem.rightBarButtonItem = more
-            navigation.setViewControllers([home], animated: false)
+        self.installVioletSettings()
+        // Violet has no beta or nightly tracks, so apps always follow their newest release.
+        if UserDefaults.standard.isBetaUpdatesEnabled {
+            UserDefaults.standard.isBetaUpdatesEnabled = false
+            StoreApp.reapplyReleaseTrackSelectionForAllApps()
         }
         #endif
         let browseNavigationController = self.viewControllers![Tab.browse.rawValue] as! UINavigationController
@@ -152,7 +144,10 @@ final class TabBarController: UITabBarController
         
         _viewDidAppear = true
         #if os(iOS)
-        presentNextImport()
+        addIdentityFiles()
+        #if targetEnvironment(simulator)
+        VioletSimulator.run(self)
+        #endif
         #endif
         
         self.showSidebarOnLaunchIfPossible()
@@ -222,48 +217,38 @@ private extension TabBarController
     @objc func importApp(_ notification: Notification)
     {
         self.select(.myApps)
-        #if os(iOS)
-        if let url = notification.userInfo?[AppDelegate.importAppDeepLinkURLKey] as? URL {
-            imports.append(url)
-            presentNextImport()
-        }
-        #endif
     }
 
     #if os(iOS)
+    /// SideStore's settings depend on Apple IDs and pairing files. Violet's own screen replaces them.
+    func installVioletSettings() {
+        guard var controllers = self.viewControllers, controllers.indices.contains(Tab.settings.rawValue) else { return }
+        let navigation = UINavigationController(navigationBarClass: NavigationBar.self, toolbarClass: nil)
+        navigation.navigationBar.prefersLargeTitles = true
+        navigation.tabBarItem = controllers[Tab.settings.rawValue].tabBarItem
+        navigation.setViewControllers([VioletSettings.controller()], animated: false)
+        controllers[Tab.settings.rawValue] = navigation
+        self.viewControllers = controllers
+    }
+    
+    /// A certificate or profile was opened from Files or another app.
     @objc func importIdentity(_ notification: Notification) {
         guard let files = notification.object as? [URL] else { return }
-        self.select(.myApps)
         identityFiles += files
-        presentNextImport()
+        addIdentityFiles()
     }
-
-    private func presentNextImport() {
-        guard !imports.isEmpty || !identityFiles.isEmpty, viewIfLoaded?.window != nil else { return }
-        guard presentedViewController == nil, selectedViewController?.presentedViewController == nil,
-              UIApplication.shared.applicationState == .active else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in self?.presentNextImport() }
-            return
-        }
-        if !identityFiles.isEmpty {
-            let files = identityFiles
-            identityFiles = []
-            present(UIHostingController(rootView: VioletSignerView(manageOnly: true, files: files)), animated: true) { [weak self] in self?.presentNextImport() }
-            return
-        }
-        let url = imports.removeFirst()
-        // A web page can open this link. Never download without asking.
-        if !url.isFileURL {
-            let alert = UIAlertController(title: "Download this app?", message: "A link wants Violet to download an IPA from \(url.host ?? "an unknown site").", preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.presentNextImport() })
-            alert.addAction(UIAlertAction(title: "Download", style: .default) { [weak self] _ in
-                self?.present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true) { self?.presentNextImport() }
-            })
-            present(alert, animated: true)
-            return
-        }
-        present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true) { [weak self] in
-            self?.presentNextImport()
+    
+    private func addIdentityFiles() {
+        guard !identityFiles.isEmpty, viewIfLoaded?.window != nil else { return }
+        let files = identityFiles
+        identityFiles = []
+        self.select(.settings)
+        Task { @MainActor in
+            do {
+                let identity = try await VioletCredentials.add(files)
+                ToastView(text: NSLocalizedString("Certificate Added", comment: ""), detailText: identity.name).show(in: self.selectedViewController ?? self)
+            } catch is CancellationError {
+            } catch { ToastView(error: error).show(in: self.selectedViewController ?? self) }
         }
     }
     #endif
@@ -271,6 +256,11 @@ private extension TabBarController
     @objc func openErrorLog(_ notification: Notification)
     {
         self.select(.settings)
+        #if os(iOS)
+        guard let navigation = self.navigationControllersByIdentifier[Tab.settings.identifier] ?? self.viewControllers?.last as? UINavigationController else { return }
+        navigation.popToRootViewController(animated: false)
+        navigation.pushViewController(VioletErrorLog.controller(), animated: true)
+        #endif
     }
     
     /// iPad on iOS 18+: rebuild the storyboard tabs as `UITab`s so the system offers the sidebar.

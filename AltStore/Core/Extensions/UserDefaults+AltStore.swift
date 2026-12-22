@@ -569,7 +569,8 @@ public extension UserDefaults
             #keyPath(UserDefaults.customizeProvisioningProfile): false,
             #keyPath(UserDefaults._customizeAppExtensions): AppExtensionCustomization.promptUser.rawValue,
             #keyPath(UserDefaults._appImportSourceMode): AppImportSourceMode.prompt.rawValue,
-            #keyPath(UserDefaults.isInstallConfirmationEnabled): true,
+            // iOS already asks before every install.
+            #keyPath(UserDefaults.isInstallConfirmationEnabled): false,
             #keyPath(UserDefaults.isClearCustomizationsOnUninstallEnabled): true,
             #keyPath(UserDefaults.isAutoLaunchAppAfterInstallEnabled): false,
             #keyPath(UserDefaults.preferResignedIPA): true,

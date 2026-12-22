@@ -354,11 +354,8 @@ public class StoreApp: BaseEntity, Decodable
 
             if let tintColorHex = try container.decodeIfPresent(String.self, forKey: .tintColor)
             {
-                guard let tintColor = UIColor(hexString: tintColorHex) else {
-                    throw DecodingError.dataCorruptedError(forKey: .tintColor, in: container, debugDescription: "Hex code is invalid.")
-                }
-                
-                self.tintColor = tintColor
+                // A bad colour falls back to the app's own.
+                self.tintColor = UIColor(hexString: tintColorHex)
             }
             
             if let rawCategory = try container.decodeIfPresent(String.self, forKey: .category)
@@ -472,7 +469,7 @@ public class StoreApp: BaseEntity, Decodable
 
         var versions = getReleases(default: stableTrack) ?? []
         if versions.isEmpty {
-            if let appVersions = try container.decodeIfPresent([AppVersion].self, forKey: .versions)
+            if let appVersions = try container.decodeIfPresent(LossyList<AppVersion>.self, forKey: .versions)?.items
             {
                 versions = appVersions
             }

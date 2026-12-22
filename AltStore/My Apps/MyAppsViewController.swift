@@ -147,6 +147,9 @@ class MyAppsViewController: UICollectionViewController
         
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.didChangeAppIcon(_:)), name: UIApplication.didChangeAppIconNotification, object: nil)
         
+        #if os(iOS)
+        self.setUpViolet()
+        #else
         if minimuxerStatusCheckTask == nil {
             minimuxerStatusCheckTask = Task {
                 let status = await isMinimuxerReady()
@@ -171,12 +174,14 @@ class MyAppsViewController: UICollectionViewController
                 self.collectionView.reloadData()
             }
         }
+        #endif
     }
     
     override func viewIsAppearing(_ animated: Bool)
     {
         super.viewIsAppearing(animated)
         
+        #if !os(iOS)
         Task { @MainActor [weak self] in
             guard let self = self else { return }
             let team = try? await AuthManager.shared.getAuthenticatedTeam()
@@ -186,12 +191,17 @@ class MyAppsViewController: UICollectionViewController
                 self.collectionView.reloadData()
             }
         }
+        #endif
         
         self.collectionView.reloadData()
         
         self.update()
         
+        #if !os(iOS)
         self.fetchAppIDs()
+        #else
+        self.updateCertificateDot()
+        #endif
         
         self.previousInactiveAppsCount = self.inactiveAppsDataSource.itemCount
     }
@@ -290,10 +300,10 @@ class MyAppsViewController: UICollectionViewController
         return UIDevice.current.userInterfaceIdiom == .pad && self.view.safeAreaInsets.left > 50
     }
     
-    /// Minimuxer status (green = ready, red = not ready, e.g. the VPN is off) drawn next to the "My Apps" title.
+    /// Status (green = ready, red = not ready) drawn next to the "My Apps" title. On iOS it follows the signing certificate.
     /// Tab bar layout: a dot inside the large title view. Sidebar layout: the title is inline and centered, and the
     /// dot is part of a custom titleView, so it moves with the title instead of chasing private views.
-    private func updateStatusDot(isReady: Bool)
+    func updateStatusDot(isReady: Bool)
     {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -1057,15 +1067,6 @@ private extension MyAppsViewController
         self.refresh(installedApp)
     }
     
-    // Offer a local workflow before starting any device operation or progress UI.
-    private func canStartDeviceOperation() -> Bool {
-        #if os(iOS)
-        return false
-        #else
-        return true
-        #endif
-    }
-
     @IBAction func refreshAllApps(_ sender: UIBarButtonItem)
     {
         Task { @MainActor in
@@ -1090,7 +1091,6 @@ private extension MyAppsViewController
                 return
             }
             
-            guard canStartDeviceOperation() else { return }
             self.isRefreshingAllApps = true
             if let activeAppsHeader = self.collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: Section.activeApps.rawValue)) as? InstalledAppsCollectionHeaderView {
                 activeAppsHeader.button.isIndicatingActivity = true
@@ -1133,7 +1133,6 @@ private extension MyAppsViewController
             return
         }
         
-        guard canStartDeviceOperation() else { return }
         let progress = AppManager.shared.update(installedApp, presentingViewController: self) { (result) in
             DispatchQueue.main.async {
                 switch result
@@ -1164,12 +1163,9 @@ private extension MyAppsViewController
     @IBAction func sideloadApp(_ sender: UIBarButtonItem)
     {
         #if os(iOS)
-        if VioletSignerView.usesCertificate {
-            present(UIHostingController(rootView: VioletSignerView()), animated: true)
-            return
-        }
-        #endif
-        guard canStartDeviceOperation() else { return }
+        // One tap opens Files. Holding + offers the rest.
+        self.presentDocumentPicker()
+        #else
         InstallAppDialog.presentSourceSelection(
             from: self,
             barButtonItem: sender,
@@ -1184,6 +1180,7 @@ private extension MyAppsViewController
                 self?.sideloadApp(at: url) { _ in }
             }
         )
+        #endif
     }
     
     #if !os(tvOS)
@@ -1216,31 +1213,20 @@ private extension MyAppsViewController
     func sideloadApp(at url: URL, completion: @escaping (Result<Void, Error>) -> Void)
     {
         self.pendingImportURL = nil
-        #if os(iOS)
-        if VioletSignerView.usesCertificate {
-            let showSigner = { [weak self] in
-                guard let self, self.presentedViewController == nil else {
-                    completion(.failure(OperationError.cancelled))
-                    return
-                }
-                self.present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true)
-                completion(.success(()))
-            }
-            if let alert = presentedViewController as? UIAlertController {
-                alert.dismiss(animated: true, completion: showSigner)
-            } else {
-                showSigner()
-            }
-            return
-        }
-        #endif
-        guard canStartDeviceOperation() else {
-            completion(.failure(OperationError.cancelled))
-            return
-        }
+        self.sideload(url, completion: completion)
+    }
+    
+    #if os(iOS)
+    typealias SideloadExtras = VioletPipeline.Extras
+    #else
+    struct SideloadExtras {}
+    #endif
+    
+    func sideload(_ url: URL, extras: SideloadExtras = .init(), completion: @escaping (Result<Void, Error>) -> Void = { _ in })
+    {
         self.navigationItem.leftBarButtonItem?.isIndicatingActivity = true
         
-        let group = AppManager.shared.install(.url(url), presentingViewController: self) { [weak self] result in
+        let finish: (Result<InstalledApp, Error>) -> Void = { [weak self] result in
             Task { @MainActor in
                 self?.navigationItem.leftBarButtonItem?.isIndicatingActivity = false
                 self?.sideloadingProgressView.observedProgress = nil
@@ -1264,6 +1250,12 @@ private extension MyAppsViewController
                 }
             }
         }
+        
+        #if os(iOS)
+        let group = AppManager.shared.violet(.install(AppManager.shared.resolveApp(for: .url(url))), extras: extras, completion: finish)
+        #else
+        let group = AppManager.shared.install(.url(url), presentingViewController: self, completionHandler: finish)
+        #endif
         
         self.sideloadingProgress = group.progress
         self.sideloadingProgressView.progress = 0
@@ -1398,7 +1390,6 @@ private extension MyAppsViewController
             let previousProgress = AppManager.shared.refreshProgress(for: installedApp)
             guard previousProgress == nil else { return }
             
-            guard canStartDeviceOperation() else { return }
             self.refresh([installedApp]) { (results) in
                 // If an error occured, reload the section so the progress bar is no longer visible.
                 if results.values.contains(where: { $0.error != nil })
@@ -2046,12 +2037,14 @@ private extension MyAppsViewController
     private func presentImportDialog(for url: URL)
     {
         #if os(iOS)
-        // The signer asks before installing. Avoid presenting over a dismissing alert.
-        if VioletSignerView.usesCertificate && url.isFileURL {
-            sideloadApp(at: url) { _ in }
-            return
+        // Opening a file with Violet is already a choice. A web page can open a link, so that always asks.
+        Task { @MainActor in
+            if !url.isFileURL {
+                guard await VioletAlert.confirm("Install this app?", "A link wants Violet to download and install an app from \(url.host ?? "an unknown site").", action: "Install") else { return }
+            }
+            self.sideloadApp(at: url) { _ in }
         }
-        #endif
+        #else
         InstallAppDialog.present(
             ipaURL: url,
             from: self,
@@ -2060,6 +2053,7 @@ private extension MyAppsViewController
             },
             onCancel: {}
         )
+        #endif
     }
     
     #if !os(tvOS)
@@ -2639,7 +2633,11 @@ extension MyAppsViewController
             guard !AppManager.shared.isActivelyManagingApp(withBundleID: installedApp.bundleIdentifier) else { return nil }
             
             return UIContextMenuConfiguration(identifier: indexPath as NSIndexPath, previewProvider: nil) { (suggestedActions) -> UIMenu? in
+                #if os(iOS)
+                let menu = self.violetMenu(for: installedApp)
+                #else
                 let menu = self.contextMenu(for: installedApp)
+                #endif
                 return menu
             }
         }
@@ -3073,10 +3071,8 @@ extension MyAppsViewController: UIDocumentPickerDelegate
     {
         guard let fileURL = urls.first else { return }
         
-        InstallAppDialog.present(ipaURL: fileURL, from: self) { [weak self] in
-            self?.sideloadApp(at: fileURL) { (result) in
-                debugLog("Sideloaded app at \(fileURL) with result: \(result)")
-            }
+        self.sideloadApp(at: fileURL) { (result) in
+            debugLog("Sideloaded app at \(fileURL) with result: \(result)")
         }
     }
 }
@@ -3170,3 +3166,99 @@ extension MyAppsViewController {
         self.resign(installedApp)
     }
 }
+
+#if os(iOS)
+// MARK: - Certificate signing
+extension MyAppsViewController {
+    fileprivate func setUpViolet() {
+        NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.updateCertificateDot), name: .violetIdentityChanged, object: nil)
+        
+        // Tapping + opens Files. Holding it shows the other ways to add an app.
+        self.navigationItem.leftBarButtonItem?.menu = UIMenu(children: [
+            UIAction(title: NSLocalizedString("Choose File", comment: ""), image: UIImage(systemName: "folder")) { [weak self] _ in self?.addApp() },
+            UIAction(title: NSLocalizedString("Install from Link", comment: ""), image: UIImage(systemName: "link")) { [weak self] _ in self?.addAppFromLink() },
+            UIAction(title: NSLocalizedString("Change App Before Installing", comment: ""), image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in self?.addApp(.init(ask: true)) },
+            UIAction(title: NSLocalizedString("Sign Without Installing", comment: ""), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.addApp(.init(exportOnly: true)) }
+        ])
+        self.navigationItem.leftBarButtonItem?.accessibilityLabel = NSLocalizedString("Add App", comment: "")
+        self.updateCertificateDot()
+    }
+    
+    @objc fileprivate func updateCertificateDot() {
+        let saved = try? VioletIdentity.load().saved
+        self.updateStatusDot(isReady: saved.map { $0.isVerified && $0.usableUntil > Date() } ?? false)
+    }
+    
+    private func addApp(_ extras: VioletPipeline.Extras = .init()) {
+        Task { @MainActor in
+            guard let file = await VioletAlert.files(UTType.types(tag: "ipa", tagClass: .filenameExtension, conformingTo: nil)).first else { return }
+            self.sideload(file, extras: extras)
+        }
+    }
+    
+    private func addAppFromLink() {
+        let alert = UIAlertController(title: NSLocalizedString("Install from Link", comment: ""), message: NSLocalizedString("Paste a direct link to an IPA.", comment: ""), preferredStyle: .alert)
+        alert.addTextField {
+            $0.placeholder = "https://"
+            $0.keyboardType = .URL
+            $0.autocorrectionType = .no
+            $0.autocapitalizationType = .none
+        }
+        alert.addAction(.cancel)
+        let install = UIAlertAction(title: NSLocalizedString("Install", comment: ""), style: .default) { [weak self, weak alert] _ in
+            guard let self, let text = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
+                ToastView(text: NSLocalizedString("That isn’t a web link", comment: ""), detailText: NSLocalizedString("Links start with https://", comment: "")).show(in: self)
+                return
+            }
+            self.sideload(url)
+        }
+        alert.addAction(install)
+        alert.preferredAction = install
+        self.present(alert, animated: true)
+    }
+    
+    fileprivate func violetMenu(for installedApp: InstalledApp) -> UIMenu {
+        let isViolet = installedApp.bundleIdentifier == StoreApp.altstoreAppID
+        let reinstall = UIAction(title: NSLocalizedString("Reinstall", comment: ""), image: UIImage(systemName: "arrow.clockwise")) { _ in self.refresh(installedApp) }
+        let change = UIAction(title: NSLocalizedString("Change Name, Icon or Tweaks", comment: ""), image: UIImage(systemName: "slider.horizontal.3")) { _ in
+            self.start(.resign(installedApp), extras: .init(ask: true))
+        }
+        let share = UIAction(title: NSLocalizedString("Share Signed IPA", comment: ""), image: UIImage(systemName: "square.and.arrow.up")) { _ in
+            self.start(.resign(installedApp), extras: .init(exportOnly: true))
+        }
+        let info = UIAction(title: NSLocalizedString("Info", comment: ""), image: UIImage(systemName: "info.circle")) { _ in self.showAppInfo(installedApp) }
+        if isViolet { return UIMenu(children: [reinstall, share, info]) }
+        
+        let open = UIAction(title: NSLocalizedString("Open", comment: ""), image: UIImage(systemName: "arrow.up.forward.app")) { _ in self.open(installedApp) }
+        let jit = UIAction(title: NSLocalizedString("Enable JIT", comment: ""), image: UIImage(systemName: "bolt")) { _ in
+            Task { @MainActor in
+                do { try await AppManager.shared.violetJIT(installedApp) }
+                catch { ToastView(error: error).show(in: self) }
+            }
+        }
+        let remove = UIAction(title: NSLocalizedString("Remove from List", comment: ""), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+            Task { @MainActor in
+                guard await VioletAlert.confirm(String(format: NSLocalizedString("Remove “%@”?", comment: ""), installedApp.name),
+                                                NSLocalizedString("Violet deletes its copy and stops tracking the app. To uninstall it, delete it from your Home Screen.", comment: ""),
+                                                action: NSLocalizedString("Remove", comment: ""), destructive: true) else { return }
+                AppManager.shared.violetForget(installedApp)
+            }
+        }
+        return UIMenu(children: [UIMenu(options: .displayInline, children: [open]), reinstall, change, jit, share, info, remove])
+    }
+    
+    private func start(_ operation: AppOperation, extras: VioletPipeline.Extras) {
+        _ = AppManager.shared.violet(operation, extras: extras) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if case .failure(let error) = result, !(error is CancellationError) { ToastView(error: error, opensLog: true).show(in: self) }
+                // The icon may have changed.
+                self.activeAppsDataSource.prefetchItemCache.removeAllObjects()
+                self.reconfigureVisibleCells()
+            }
+        }
+        self.reconfigureVisibleCells()
+    }
+}
+#endif

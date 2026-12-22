@@ -1,10 +1,13 @@
 import Foundation
 import SideSign
 
-struct VioletError: LocalizedError {
+struct VioletError: LocalizedError, CustomNSError {
+    static let errorDomain = "com.8dj.Violet"
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
+    // Keeps the message when the error is saved to the log.
+    var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: message] }
 }
 
 struct VioletSignedApp: Identifiable, Sendable {
@@ -100,6 +103,9 @@ enum VioletSigning {
     }
 
     static let violetID = "com.8dj.Violet"
+    // SideStore's own markers. They let Violet see which apps are installed, and open them.
+    static func installedType(_ bundle: String) -> String { "io.sidestore.Installed." + bundle }
+    static func openScheme(_ bundle: String) -> String { "sidestore-" + bundle }
 
     private static func readable(_ entitlement: String) -> String? {
         switch entitlement {
@@ -136,7 +142,8 @@ enum VioletSigning {
         guard bytes < 3_900_000_000, count < 65_000 else { throw VioletError("This app is too large to sign on this device.") }
     }
 
-    static func sign(ipa: URL, p12: Data, password: String, profiles: [Data], options: VioletOptions, tweaks: [URL] = []) async throws -> VioletSignedApp {
+    static func sign(ipa: URL, p12: Data, password: String, profiles: [Data], options: VioletOptions, tweaks: [URL] = [],
+                     keep: (@Sendable (URL) throws -> Void)? = nil) async throws -> VioletSignedApp {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -155,13 +162,24 @@ enum VioletSigning {
         }
         guard !available.isEmpty else { throw VioletError("No current provisioning profile matches this certificate. Import a new one.") }
 
-        let url = try unpack(ipa, into: root)
+        let url: URL
+        if try ipa.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+            // Violet's saved copy of an installed app is already unpacked.
+            url = root.appendingPathComponent("App.app")
+            try fm.copyItem(at: ipa, to: url)
+        } else { url = try unpack(ipa, into: root) }
         try checkSize(url)
         try Task.checkCancellation()
         guard let original = ALTApplication(fileURL: url), let executable = original.executableURL else { throw VioletError("Invalid app bundle.") }
         guard try !VioletMachO.isEncrypted(Data(contentsOf: executable, options: .mappedIfSafe)) else {
             throw VioletError("This IPA is still encrypted by the App Store. Use a decrypted copy.")
         }
+        #if os(iOS)
+        let needed = original.minimumiOSVersion
+        guard !options.minimum.isEmpty || ProcessInfo.processInfo.isOperatingSystemAtLeast(needed) else {
+            throw VioletError("\(original.name) needs iOS \(needed.majorVersion).\(needed.minorVersion) or later.")
+        }
+        #endif
         let wanted = original.entitlements
         var notes = [String]()
 
@@ -197,7 +215,20 @@ enum VioletSigning {
                 plist["UIFileSharingEnabled"] = true
                 plist["LSSupportsOpeningDocumentsInPlace"] = true
             }
-            if options.removeSchemes { plist["CFBundleURLTypes"] = nil }
+            var links = options.removeSchemes ? [] : plist["CFBundleURLTypes"] as? [[String: Any]] ?? []
+            links = links.compactMap { link in
+                guard let schemes = link["CFBundleURLSchemes"] as? [String] else { return link }
+                var link = link
+                link["CFBundleURLSchemes"] = schemes.filter { !$0.hasPrefix("sidestore-") }
+                return schemes.allSatisfy { $0.hasPrefix("sidestore-") } ? nil : link
+            }
+            links.append(["CFBundleTypeRole": "Editor", "CFBundleURLName": newID, "CFBundleURLSchemes": [openScheme(newID)]])
+            plist["CFBundleURLTypes"] = links
+            var types = plist["UTExportedTypeDeclarations"] as? [[String: Any]] ?? []
+            types.removeAll { ($0["UTTypeIdentifier"] as? String)?.hasPrefix("io.sidestore.Installed.") == true }
+            types.append(["UTTypeConformsTo": [String](), "UTTypeDescription": "Installed by Violet", "UTTypeIconFiles": [String](),
+                          "UTTypeIdentifier": installedType(newID), "UTTypeTagSpecification": [String: String]()])
+            plist["UTExportedTypeDeclarations"] = types
             if let icon = options.icon {
                 try icon.write(to: url.appendingPathComponent("VioletCustom.png"), options: .atomic)
                 let icons = ["CFBundlePrimaryIcon": ["CFBundleIconFiles": ["VioletCustom"]]]
@@ -265,6 +296,10 @@ enum VioletSigning {
         let label = (app.name + "-" + app.version).filter { $0.isLetter || $0.isNumber || "-_.".contains($0) }
         let result = saved.appendingPathComponent(String(label.prefix(90)) + "-Signed.ipa")
         try fm.moveItem(at: output, to: result)
+        do { try keep?(url) } catch {
+            try? fm.removeItem(at: saved)
+            throw error
+        }
         let expiry = selected.reduce(key.x509.expiryDate) { min($0, $1.expirationDate) }
         return VioletSignedApp(url: result, name: app.name, bundle: app.bundleIdentifier,
                                version: app.version, expires: expiry,

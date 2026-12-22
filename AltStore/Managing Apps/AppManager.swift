@@ -7,7 +7,6 @@
 //
 
 import Foundation
-import class SwiftUI.UIHostingController
 import CoreData
 @preconcurrency import UIKit
 import SideSign
@@ -450,18 +449,7 @@ final class AppManager: ObservableObject, @unchecked Sendable
                  completionHandler: @escaping (Result<InstalledApp, Error>) -> Void) -> RefreshGroup
     {
         #if os(iOS)
-        let group = RefreshGroup(dbContext: self.getValidDbContext(dbBackgroundContext))
-        Task { @MainActor in
-            let url: URL?
-            switch target {
-            case .url(let source): url = source
-            case .app(let app): url = (app as? StoreApp)?.latestSupportedVersion?.downloadURL ?? (app as? StoreApp)?.downloadURL ?? (app as? AppVersion)?.downloadURL
-            }
-            completionHandler(.failure(OperationError.cancelled))
-            guard let url, let presenter = presentingViewController else { return }
-            presenter.present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true)
-        }
-        return group
+        return self.violet(.install(self.resolveApp(for: target)), completion: completionHandler)
         #else
         debugLog("[AppManager] install() called for target: \(target)")
         let pipelineHandler = self.makePipelineHandler(presentingViewController: presentingViewController)
@@ -486,7 +474,7 @@ final class AppManager: ObservableObject, @unchecked Sendable
         #endif
     }
 
-    private func resolveApp(for target: InstallTarget) -> AppProtocol {
+    func resolveApp(for target: InstallTarget) -> AppProtocol {
         switch target {
         case .app(let app):
             return app
@@ -501,7 +489,7 @@ final class AppManager: ObservableObject, @unchecked Sendable
         }
     }
 
-    private static func readAppMetadata(from url: URL, packageType: PackageType) throws -> (bundleIdentifier: String, name: String) {
+    static func readAppMetadata(from url: URL, packageType: PackageType) throws -> (bundleIdentifier: String, name: String) {
         switch packageType {
         case .ipa:
             let reader = try Archive.Reader.open(at: url)
@@ -543,12 +531,11 @@ final class AppManager: ObservableObject, @unchecked Sendable
                 completionHandler: @escaping (Result<InstalledApp, Error>) -> Void) -> Progress
     {
         #if os(iOS)
-        if let url = (version ?? installedApp.storeApp?.latestSupportedVersion)?.downloadURL {
-            _ = install(.url(url), presentingViewController: presentingViewController, completionHandler: completionHandler)
-        } else {
-            completionHandler(.failure(OperationError.cancelled))
+        guard let update = version ?? installedApp.storeApp?.latestSupportedVersion else {
+            completionHandler(.failure(OperationError.missingUpdate(appName: installedApp.name)))
+            return Progress.discreteProgress(totalUnitCount: 1)
         }
-        return Progress.discreteProgress(totalUnitCount: 1)
+        return self.violet(.update(update), completion: completionHandler).progress
         #else
         debugLog("[AppManager] update() called for app: \(installedApp.bundleIdentifier)")
         guard let appVersion = version ?? installedApp.storeApp?.latestSupportedVersion else {
@@ -578,10 +565,7 @@ final class AppManager: ObservableObject, @unchecked Sendable
                  group: RefreshGroup? = nil) -> RefreshGroup
     {
         #if os(iOS)
-        let disabled = group ?? RefreshGroup(dbContext: self.getValidDbContext(dbContext))
-        disabled.error = OperationError.cancelled
-        DispatchQueue.main.async { disabled.completionHandler?([:]) }
-        return disabled
+        return self.violetRefresh(installedApps, group: group)
         #else
         debugLog("[AppManager] refresh() called for apps: \(installedApps.map { $0.bundleIdentifier })")
         let pipelineHandler = self.makePipelineHandler(presentingViewController: presentingViewController)
@@ -637,10 +621,14 @@ final class AppManager: ObservableObject, @unchecked Sendable
                   presentingViewController: UIViewController?,
                   completionHandler: @escaping (Result<InstalledApp, Error>) -> Void) -> RefreshGroup
     {
+        #if os(iOS)
+        return self.violet(.reinstall(installedApp), completion: completionHandler)
+        #else
         debugLog("[AppManager] reinstall() called for app: \(installedApp.bundleIdentifier)")
         let pipelineHandler = self.makePipelineHandler(presentingViewController: presentingViewController)
         let dbContext = self.getValidDbContext()
         return self.pipelineRunner.performSingleOperation(.reinstall(installedApp), handler: pipelineHandler, dbContext: dbContext, completionHandler: completionHandler)
+        #endif
     }
     
     @discardableResult
@@ -649,10 +637,14 @@ final class AppManager: ObservableObject, @unchecked Sendable
                 presentingViewController: UIViewController?,
                 completionHandler: @escaping (Result<InstalledApp, Error>) -> Void) -> RefreshGroup
     {
+        #if os(iOS)
+        return self.violet(.resign(installedApp), completion: completionHandler)
+        #else
         debugLog("[AppManager] resign() called for app: \(installedApp.bundleIdentifier)")
         let pipelineHandler = self.makePipelineHandler(presentingViewController: presentingViewController)
         let dbContext = self.getValidDbContext()
         return self.pipelineRunner.performSingleOperation(.resign(installedApp, alternateIconMode: alternateIconMode), handler: pipelineHandler, dbContext: dbContext, completionHandler: completionHandler)
+        #endif
     }
     
     func backup(_ installedApp: InstalledApp, presentingViewController: UIViewController?, completionHandler: @escaping (Result<InstalledApp, Error>) -> Void)

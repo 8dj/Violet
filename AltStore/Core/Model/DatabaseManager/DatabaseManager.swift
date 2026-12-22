@@ -209,6 +209,16 @@ public class DatabaseManager: @unchecked Sendable
             }
             #endif
             
+            // Beta 9 and earlier listed SideStore's source as Violet's own. Replace it once, then leave the list to its owner.
+            let moved = "violet.ownSource"
+            if !UserDefaults.standard.bool(forKey: moved) {
+                if let oldID = try? Source.sourceID(from: AppConstants.Sources.previousDefaultSourceURL),
+                   let old = Source.first(satisfying: NSPredicate(format: "%K == %@", #keyPath(Source.identifier), oldID), in: context) {
+                    context.delete(old)
+                    context.processPendingChanges()
+                }
+            }
+            
             let altStoreSource: Source
             
             if let source = Source.first(satisfying: NSPredicate(format: "%K == %@", #keyPath(Source.identifier), Source.altStoreIdentifier), in: context)
@@ -240,9 +250,10 @@ public class DatabaseManager: @unchecked Sendable
             
             let installedApp: InstalledApp
             
-            if let app = storeApp.installedApp
+            if let app = storeApp.installedApp ?? InstalledApp.fetchAltStore(in: context)
             {
                 installedApp = app
+                if app.storeApp == nil { app.storeApp = storeApp }
             }
             else
             {
@@ -376,6 +387,7 @@ public class DatabaseManager: @unchecked Sendable
             }
             
             try context.save()
+            UserDefaults.standard.set(true, forKey: moved)
         }
         
         await self.updateFeaturedSortIDs()
