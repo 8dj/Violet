@@ -1060,9 +1060,6 @@ private extension MyAppsViewController
     // Offer a local workflow before starting any device operation or progress UI.
     private func canStartDeviceOperation() -> Bool {
         #if os(iOS)
-        guard PairingFileManager.shared.fetchPairingFile() == nil else { return true }
-        guard presentedViewController == nil else { return false }
-        present(UIHostingController(rootView: VioletPairingSheet()), animated: true)
         return false
         #else
         return true

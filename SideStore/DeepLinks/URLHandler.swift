@@ -57,7 +57,7 @@ class URLHandler {
             
         case "install":
             let queryItems = components.queryItems?.reduce(into: [String: String]()) { $0[$1.name.lowercased()] = $1.value } ?? [:]
-            guard let downloadURLString = queryItems["url"], let downloadURL = URL(string: downloadURLString) else { return false }
+            guard let downloadURLString = queryItems["url"], let downloadURL = URL(string: downloadURLString), downloadURL.scheme?.lowercased() == "https" else { return false }
             
             Task {
                 NotificationCenter.default.post(name: AppDelegate.importAppDeepLinkNotification, object: nil, userInfo: [AppDelegate.importAppDeepLinkURLKey: downloadURL])
@@ -70,24 +70,6 @@ class URLHandler {
             
             Task {
                 NotificationCenter.default.post(name: AppDelegate.addSourceDeepLinkNotification, object: nil, userInfo: [AppDelegate.addSourceDeepLinkURLKey: sourceURL])
-            }
-            return true
-            
-        case "pairing":
-            let queryItems = components.queryItems?.reduce(into: [String: String]()) { $0[$1.name.lowercased()] = $1.value } ?? [:]
-            guard let callbackTemplate = queryItems["urlname"]?.removingPercentEncoding ?? queryItems["urlName"]?.removingPercentEncoding else { return false }
-            
-            Task {
-                ExportPairingFileHandler.handle(urlname: callbackTemplate)
-            }
-            return true
-            
-        case "certificate":
-            let queryItems = components.queryItems?.reduce(into: [String: String]()) { $0[$1.name.lowercased()] = $1.value } ?? [:]
-            guard let callbackTemplate = queryItems["callback_template"]?.removingPercentEncoding else { return false }
-            
-            Task {
-                ExportCertificateDialog.present(callbackTemplate: callbackTemplate)
             }
             return true
             

@@ -7,6 +7,7 @@
 //
 
 @preconcurrency import UIKit
+import class SwiftUI.UIHostingController
 
 extension TabBarController
 {
@@ -97,6 +98,13 @@ final class TabBarController: UITabBarController
         super.viewDidLoad()
         debugLog("[TabBarController] viewDidLoad()")
         
+        #if os(iOS)
+        if let navigation = self.viewControllers?[Tab.myApps.rawValue] as? UINavigationController {
+            let home = UIHostingController(rootView: VioletHome())
+            home.title = "My Apps"
+            navigation.setViewControllers([home], animated: false)
+        }
+        #endif
         let browseNavigationController = self.viewControllers![Tab.browse.rawValue] as! UINavigationController
         browseNavigationController.tabBarItem.image = UIImage(systemName: "bag")
         
@@ -193,6 +201,14 @@ private extension TabBarController
     @objc func importApp(_ notification: Notification)
     {
         self.select(.myApps)
+        #if os(iOS)
+        if let url = notification.userInfo?[AppDelegate.importAppDeepLinkURLKey] as? URL {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.presentedViewController == nil else { return }
+                self.present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true)
+            }
+        }
+        #endif
     }
 
     @objc func openErrorLog(_ notification: Notification)

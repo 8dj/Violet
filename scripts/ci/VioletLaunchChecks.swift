@@ -3,14 +3,10 @@ import CoreData
 @main
 struct VioletLaunchChecks {
     static func main() throws {
-        let suite = UUID().uuidString
-        let settings = UserDefaults(suiteName: suite)!
-        defer { settings.removePersistentDomain(forName: suite) }
-        precondition(!VioletSigningPreference.usesCertificate(in: settings))
-        VioletSigningPreference.selectCertificate(true, in: settings)
-        precondition(VioletSigningPreference.usesCertificate(in: UserDefaults(suiteName: suite)!))
-        VioletSigningPreference.selectCertificate(false, in: settings)
-        precondition(!VioletSigningPreference.usesCertificate(in: settings))
+        precondition(VioletJIT.request(for: " com.example.App-1 ")?.absoluteString == "stikdebug://enable-jit?bundle-id=com.example.App-1")
+        for bad in ["", "a..b", "com.app&pid=1", "foo/bar", "app?x", ".app"] {
+            precondition(VioletJIT.request(for: bad) == nil)
+        }
         let now = Date()
         let key = Data([0x30, 1, 2])
         let profile = Data([4, 5])

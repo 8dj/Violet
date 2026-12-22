@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import class SwiftUI.UIHostingController
 import CoreData
 @preconcurrency import UIKit
 import SideSign
@@ -448,6 +449,20 @@ final class AppManager: ObservableObject, @unchecked Sendable
                  context: StandaloneOperationContext? = nil,
                  completionHandler: @escaping (Result<InstalledApp, Error>) -> Void) -> RefreshGroup
     {
+        #if os(iOS)
+        let group = RefreshGroup(dbContext: self.getValidDbContext(dbBackgroundContext))
+        Task { @MainActor in
+            let url: URL?
+            switch target {
+            case .url(let source): url = source
+            case .app(let app): url = (app as? StoreApp)?.latestSupportedVersion?.downloadURL ?? (app as? StoreApp)?.downloadURL ?? (app as? AppVersion)?.downloadURL
+            }
+            completionHandler(.failure(OperationError.cancelled))
+            guard let url, let presenter = presentingViewController else { return }
+            presenter.present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true)
+        }
+        return group
+        #else
         debugLog("[AppManager] install() called for target: \(target)")
         let pipelineHandler = self.makePipelineHandler(presentingViewController: presentingViewController)
         let dbContext = self.getValidDbContext(dbBackgroundContext ?? context?.dbBackgroundContext)
@@ -468,6 +483,7 @@ final class AppManager: ObservableObject, @unchecked Sendable
                 completionHandler(result)
             }
         )
+        #endif
     }
 
     private func resolveApp(for target: InstallTarget) -> AppProtocol {
@@ -526,6 +542,14 @@ final class AppManager: ObservableObject, @unchecked Sendable
                 presentingViewController: UIViewController?,
                 completionHandler: @escaping (Result<InstalledApp, Error>) -> Void) -> Progress
     {
+        #if os(iOS)
+        if let url = (version ?? installedApp.storeApp?.latestSupportedVersion)?.downloadURL {
+            _ = install(.url(url), presentingViewController: presentingViewController, completionHandler: completionHandler)
+        } else {
+            completionHandler(.failure(OperationError.cancelled))
+        }
+        return Progress.discreteProgress(totalUnitCount: 1)
+        #else
         debugLog("[AppManager] update() called for app: \(installedApp.bundleIdentifier)")
         guard let appVersion = version ?? installedApp.storeApp?.latestSupportedVersion else {
             completionHandler(.failure(OperationError.missingUpdate(appName: installedApp.name)))
@@ -544,6 +568,7 @@ final class AppManager: ObservableObject, @unchecked Sendable
             completionHandler: completionHandler
         )
         return group.progress
+        #endif
     }
     
     @discardableResult
@@ -552,6 +577,12 @@ final class AppManager: ObservableObject, @unchecked Sendable
                  dbContext: NSManagedObjectContext? = nil,
                  group: RefreshGroup? = nil) -> RefreshGroup
     {
+        #if os(iOS)
+        let disabled = group ?? RefreshGroup(dbContext: self.getValidDbContext(dbContext))
+        disabled.error = OperationError.cancelled
+        DispatchQueue.main.async { disabled.completionHandler?([:]) }
+        return disabled
+        #else
         debugLog("[AppManager] refresh() called for apps: \(installedApps.map { $0.bundleIdentifier })")
         let pipelineHandler = self.makePipelineHandler(presentingViewController: presentingViewController)
         
@@ -574,6 +605,7 @@ final class AppManager: ObservableObject, @unchecked Sendable
         }
         
         return actualGroup
+        #endif
     }
     
     func activate(_ installedApp: InstalledApp, presentingViewController: UIViewController?, completionHandler: @escaping (Result<InstalledApp, Error>) -> Void)
@@ -685,6 +717,9 @@ final class AppManager: ObservableObject, @unchecked Sendable
                            presentsNotifications: Bool = false,
                            completionHandler: @escaping (Result<[String: Result<InstalledApp, Error>], Error>) -> Void) throws -> BackgroundRefreshAppsOperation
     {
+        #if os(iOS)
+        throw OperationError.cancelled
+        #else
         let dbBackgroundContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
         let context = StandaloneOperationContext(steps: .backgroundRefreshApps, dbBackgroundContext: dbBackgroundContext)
         let backgroundRefreshAppsOperation = try BackgroundRefreshAppsOperation(installedApps: installedApps, context: context)
@@ -699,6 +734,7 @@ final class AppManager: ObservableObject, @unchecked Sendable
             }
         }
         return backgroundRefreshAppsOperation
+        #endif
     }
 }
 

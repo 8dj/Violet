@@ -318,21 +318,7 @@ final class SettingsViewController: UITableViewController
         prototypeHeaderFooterView = nib.instantiate(withOwner: nil, options: nil).first as? SettingsHeaderFooterView
         
         #if !os(tvOS)
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 216))
-        let methodLabel = UILabel(frame: CGRect(x: 18, y: 4, width: header.bounds.width - 36, height: 26))
-        methodLabel.text = "IPA Signing Method"
-        methodLabel.font = .preferredFont(forTextStyle: .headline)
-        methodLabel.textColor = .white
-        header.addSubview(methodLabel)
-        let method = UISegmentedControl(items: ["Apple ID", "Certificate"])
-        method.accessibilityLabel = methodLabel.text
-        method.frame = CGRect(x: 18, y: 36, width: max(0, header.bounds.width - 36), height: 40)
-        method.autoresizingMask = [.flexibleWidth]
-        method.selectedSegmentIndex = VioletSignerView.usesCertificate ? 1 : 0
-        method.addAction(UIAction { [weak method] _ in
-            VioletSignerView.usesCertificate = method?.selectedSegmentIndex == 1
-        }, for: .valueChanged)
-        header.addSubview(method)
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 72))
         var config = UIButton.Configuration.tinted()
         config.title = "Certificate Manager"
         config.image = UIImage(systemName: "signature")
@@ -341,17 +327,9 @@ final class SettingsViewController: UITableViewController
         let manager = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             self?.present(UIHostingController(rootView: VioletSignerView()), animated: true)
         })
-        manager.frame = CGRect(x: 18, y: 94, width: max(0, header.bounds.width - 36), height: 52)
+        manager.frame = CGRect(x: 18, y: 10, width: max(0, header.bounds.width - 36), height: 52)
         manager.autoresizingMask = [.flexibleWidth]
         header.addSubview(manager)
-        config.title = "Pair This Device or Import File"
-        config.image = UIImage(systemName: "iphone.radiowaves.left.and.right")
-        let pairing = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-            self?.present(UIHostingController(rootView: VioletPairingSheet()), animated: true)
-        })
-        pairing.frame = manager.frame.offsetBy(dx: 0, dy: 60)
-        pairing.autoresizingMask = [.flexibleWidth]
-        header.addSubview(pairing)
         tableView.tableHeaderView = header
 
         // --- iOS 26 fix ---
@@ -394,7 +372,11 @@ final class SettingsViewController: UITableViewController
         // We can only configure the contentMode for a button's background image from Interface Builder.
         // This works, but it means buttons don't visually highlight because there's no foreground image.
         // As a workaround, we manually set the foreground image + contentMode here.
-        for button in [mastodonButton, threadsButton, twitterButton, githubButton].compactMap({ $0 })
+        for social in [mastodonButton, threadsButton, twitterButton].compactMap({ $0 }) {
+            social.removeFromSuperview()
+        }
+        githubButton?.accessibilityLabel = "Violet on GitHub"
+        for button in [githubButton].compactMap({ $0 })
         {
             // Get the assigned image from Interface Builder.
             let image = button.configuration?.background.image
@@ -460,7 +442,7 @@ private extension SettingsViewController
 {
     
     private func getVersionAttributedString() -> NSAttributedString {
-        let appVersion = "Violet Beta 6 · " + Bundle.Info.activeBundleVersion
+        let appVersion = "Violet Beta 7 · " + Bundle.Info.activeBundleVersion
         let iosVersion = "iOS \(UIDevice.current.systemVersion) (\(ProcessInfo.processInfo.operatingSystemBuild))"
         
         let paragraphStyle = NSMutableParagraphStyle()
@@ -525,26 +507,7 @@ private extension SettingsViewController
     {
         Task { @MainActor [weak self] in
             guard let self = self else { return }
-            let currentActiveTeam = try? await AuthManager.shared.getAuthenticatedTeam()
-            let appleID = AuthManager.shared.currentAppleID
-            verboseLog("[SettingsVC] update() called. activeTeam: \(currentActiveTeam?.identifier ?? "nil"), account: \(appleID ?? "nil")")
-            
-            if let team = currentActiveTeam, AuthManager.shared.isAuthenticated
-            {
-                self.accountNameLabel.text = team.name
-                self.accountEmailLabel.text = appleID
-                self.accountTypeLabel.text = team.type.localizedDescription
-                
-                self.activeTeam = team
-                self.startAccountVerification(for: team)
-            }
-            else
-            {
-                self.activeTeam = nil
-                self.accountVerificationTask?.cancel()
-                self.accountVerificationTask = nil
-                self.accountStatus = .completed
-            }
+            self.activeTeam = nil
             self.tableView.reloadData()
         }
         
@@ -751,6 +714,9 @@ private extension SettingsViewController
     {
         switch section
         {
+        #if os(iOS)
+        case .signIn, .account, .appRefresh, .advancedSettings, .diagnostics, .instructions, .patreon: return true
+        #endif
         // case .macDirtyCow:
         //     let isHidden = !(UserDefaults.standard.isCowExploitSupported && UserDefaults.standard.isDebugModeEnabled)
         //     return isHidden
@@ -762,27 +728,6 @@ private extension SettingsViewController
 
 private extension SettingsViewController
 {
-    func signIn()
-    {
-        debugLog("[SettingsVC] signIn() invoked by user action")
-        Task { @MainActor [weak self] in
-            guard let self = self else { return }
-            do {
-                let result = try await AuthManager.shared.signIn(presentingViewController: self)
-                debugLog("[SettingsVC] signIn() authentication succeeded for team: \(result.team.name) (\(result.team.identifier))")
-            } catch is CancellationError {
-                debugLog("[SettingsVC] signIn() authentication cancelled by user")
-            } catch {
-                debugLog("[SettingsVC] signIn() authentication failed with error: \(error)")
-                let toastView = ToastView(error: error)
-                toastView.show(in: self.view)
-            }
-            
-            debugLog("[SettingsVC] signIn() calling update()...")
-            self.update()
-        }
-    }
-    
     @objc func signOut(_ sender: UIBarButtonItem)
     {
         debugLog("[SettingsVC] signOut() invoked by user action")
@@ -1050,7 +995,7 @@ private extension SettingsViewController
     
     @IBAction func followAltStoreGitHub()
     {
-        UIApplication.shared.open(AppConstants.URLs.sideStoreGitHub, options: [:])
+        UIApplication.shared.open(URL(string: "https://github.com/8dj/Violet")!, options: [:])
     }
 }
 
@@ -1263,7 +1208,7 @@ extension SettingsViewController
         verboseLog("[SettingsVC] didSelectRowAt: section \(section) (index \(indexPath.section)), row \(indexPath.row)")
         switch section
         {
-        case .signIn: self.signIn()
+        case .signIn: break
         case .account:
             if indexPath.row == 3 {
                 tableView.deselectRow(at: indexPath, animated: true)
@@ -1407,18 +1352,7 @@ extension SettingsViewController
                 self.navigationController?.pushViewController(vc, animated: true)
                 self.tableView.deselectRow(at: indexPath, animated: true)
                 
-            case .pairingFileManagement:
-                let pairingView = PairingFileManagementView()
-                let vc = UIHostingController(rootView: pairingView)
-                #if !os(tvOS)
-                let appearance = UINavigationBarAppearance()
-                appearance.configureWithDefaultBackground()
-                vc.navigationItem.scrollEdgeAppearance = appearance
-                vc.navigationItem.standardAppearance = appearance
-                #endif
-                self.navigationController?.pushViewController(vc, animated: true)
-                self.tableView.deselectRow(at: indexPath, animated: true)
-                
+            case .pairingFileManagement: break
             case .anisetteServers:
                 let anisetteServersView = AnisetteServersView(
                     selected: UserDefaults.standard.menuAnisetteURL,

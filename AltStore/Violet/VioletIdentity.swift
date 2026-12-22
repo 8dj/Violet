@@ -4,13 +4,15 @@ import Security
 import SideSign
 #endif
 
-enum VioletSigningPreference {
-    static func usesCertificate(in defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: "violet.certificateSigning")
-    }
-
-    static func selectCertificate(_ enabled: Bool, in defaults: UserDefaults = .standard) {
-        defaults.set(enabled, forKey: "violet.certificateSigning")
+enum VioletJIT {
+    static func request(for input: String) -> URL? {
+        let id = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id.count <= 255, id.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$"#, options: .regularExpression) != nil else { return nil }
+        var request = URLComponents()
+        request.scheme = "stikdebug"
+        request.host = "enable-jit"
+        request.queryItems = [URLQueryItem(name: "bundle-id", value: id)]
+        return request.url
     }
 }
 

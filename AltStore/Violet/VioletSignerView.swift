@@ -3,17 +3,61 @@ import SwiftUI
 import UniformTypeIdentifiers
 import SideSign
 
+struct VioletHome: View {
+    @AppStorage("violet.lastBundle") private var lastBundle = ""
+    @State private var target = ""
+    @State private var signing = false
+    @State private var unavailable = false
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("Certificate signing", systemImage: "signature").font(.title2.bold())
+                    Text("Choose an IPA, sign it with your P12 and provisioning profile, then save it to Files for installation.")
+                    SwiftUI.Button("Sign an IPA") { signing = true }
+                        .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20).background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20))
+
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("JIT", systemImage: "bolt.fill").font(.title2.bold())
+                    Text("Enter the bundle ID of an installed, debuggable app. StikDebug handles JIT and requires its own device setup.")
+                    TextField("com.example.app", text: $target)
+                        .textInputAutocapitalization(.never).disableAutocorrection(true)
+                        .keyboardType(.asciiCapable).textFieldStyle(.roundedBorder)
+                    if !lastBundle.isEmpty {
+                        SwiftUI.Button("Use last signed ID · " + lastBundle) { target = lastBundle }
+                            .foregroundColor(.white)
+                    }
+                    SwiftUI.Button("Enable JIT via StikDebug") {
+                        guard let url = VioletJIT.request(for: target) else { return }
+                        openURL(url) { accepted in unavailable = !accepted }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(VioletJIT.request(for: target) == nil)
+                    if unavailable {
+                        Text("Couldn’t open StikDebug. Check that it’s installed and configured.")
+                    }
+                }
+                .padding(20).background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20))
+            }.padding()
+        }
+        .background(Color(uiColor: UIColor(resource: .settingsBackground)).ignoresSafeArea())
+        .foregroundColor(.white).tint(.purple).preferredColorScheme(.dark)
+        .sheet(isPresented: $signing) { VioletSignerView() }
+    }
+}
+
 struct VioletSignerView: View {
     private enum Input: String, Identifiable {
         case ipa, key, profiles, additional
         var id: String { rawValue }
     }
 
-    static var usesCertificate: Bool {
-        get { VioletSigningPreference.usesCertificate() }
-        set { VioletSigningPreference.selectCertificate(newValue) }
-    }
-
+    static let usesCertificate = true
     @State private var bundleID = ""
     @State private var removeExtensions = false
     @State private var editingIdentity = false
@@ -31,9 +75,6 @@ struct VioletSignerView: View {
     @State private var signed: VioletSignedApp?
     @State private var busy = false
     @State private var sharing = false
-    @State private var confirm = false
-    @State private var requestInstallation = false
-    @State private var pairing = false
     @State private var failure: String?
     @State private var status = ""
     @State private var stored: VioletIdentity?
@@ -76,12 +117,10 @@ struct VioletSignerView: View {
                 if let failure { Text(failure).foregroundColor(.red) }
                 if signed == nil {
                     Section {
-                        SwiftUI.Button("Sign & Install") { sign(installAfterSigning: true) }
-                            .disabled(ipa == nil || key == nil || profiles.isEmpty)
-                        SwiftUI.Button("Sign for Export") { sign(installAfterSigning: false) }
+                        SwiftUI.Button("Sign for Export") { sign() }
                             .disabled(ipa == nil || key == nil || profiles.isEmpty)
                     } footer: {
-                        Text("Signing checks the app and extension IDs. After signing, save the IPA or install it on a paired device if the profile allows.")
+                        Text("Signing checks the app and extension IDs. Save the signed IPA to Files and install it separately.")
                     }
                 }
                 if let result = signed {
@@ -92,48 +131,10 @@ struct VioletSignerView: View {
                             Text("Expires \(result.expires, style: .relative)").font(.caption)
                         }
                         SwiftUI.Button("Save to Files") { sharing = true }
-                        if !result.allowsInstallation {
-                            Text("This profile does not allow direct installation. Export the IPA instead.")
-                        } else if result.bundle == Bundle.main.bundleIdentifier {
-                            Text("Use the normal refresh flow to update Violet itself.")
-                        } else {
-                            SwiftUI.Button("Install on This Device") {
-                                if PairingFileManager.shared.fetchPairingFile() == nil {
-                                    pairing = true
-                                } else {
-                                    confirm = true
-                                }
-                            }
-                            .onAppear {
-                                guard requestInstallation else { return }
-                                requestInstallation = false
-                                if PairingFileManager.shared.fetchPairingFile() == nil {
-                                    pairing = true
-                                } else {
-                                    confirm = true
-                                }
-                            }
-                            .sheet(isPresented: $pairing) {
-                                VioletPairingSheet()
-                            }
-                        }
                     } header: {
                         Text("Signed App")
-                    } footer: {
-                        Text("Install uses Violet pairing and a local VPN. The profile must allow this device. Save a copy before closing.")
                     }
                     .sheet(isPresented: $sharing) { VioletExport(url: result.url) }
-                    .alert("Install \(result.name)?", isPresented: $confirm) {
-                        SwiftUI.Button("Cancel", role: .cancel) {}
-                        SwiftUI.Button("Install") { install(result) }
-                    } message: {
-                        Text("This can replace an existing app with ID \(result.bundle). Only install apps you trust.")
-                    }
-                }
-                Section {
-                    NavigationLink(destination: PairingFileManagementView()) {
-                        Label("Pair This Device or Import File", systemImage: "iphone.radiowaves.left.and.right")
-                    }
                 }
             }
             .modifier(VioletFormBackground())
@@ -317,7 +318,7 @@ struct VioletSignerView: View {
                     next.key = bytes
                 } else {
                     guard let profile = try? ALTProvisioningProfile(data: bytes) else {
-                        throw VioletError("Choose an Apple .mobileprovision file, not a configuration or pairing file.")
+                        throw VioletError("Choose an Apple .mobileprovision file.")
                     }
                     guard profile.creationDate <= Date(), profile.expirationDate > Date() else {
                         throw VioletError("This profile is expired or not yet valid.")
@@ -357,37 +358,16 @@ struct VioletSignerView: View {
         }
     }
 
-    private func sign(installAfterSigning: Bool) {
+    private func sign() {
         guard let ipa, let key else { return }
         run("Signing locally…") {
             defer { password = "" }
             remove(signed?.url)
             signed = nil
-            requestInstallation = installAfterSigning
-            signed = try await VioletSigning.sign(ipa: ipa, p12: key, password: password, profiles: profiles, bundleID: bundleID.trimmingCharacters(in: .whitespacesAndNewlines), removeExtensions: removeExtensions)
-            return ""
-        }
-    }
 
-    private func install(_ result: VioletSignedApp) {
-        run("Installing…") {
-            #if targetEnvironment(simulator)
-            throw VioletError("Install requires a physical device.")
-            #else
-            guard result.expires > Date() else { throw VioletError("Signing identity expired.") }
-            guard PairingFileManager.shared.fetchPairingFile() != nil else {
-                throw VioletError("To install, open Settings → Pairing File Management and connect your local VPN. You can save the signed IPA without pairing.")
-            }
-            try await ensureMinimuxerReady()
-            let device = try await fetchUDID(forceLive: true)
-            guard result.devices.allSatisfy({ $0.isEmpty || $0.contains(device) }) else {
-                throw VioletError("A selected profile does not include this device.")
-            }
-            let bytes = try Data(contentsOf: result.url, options: .mappedIfSafe)
-            try await sendIpaAfc(result.bundle, bytes)
-            try await installIPA(result.bundle)
-            return "Installed \(result.name)."
-            #endif
+            signed = try await VioletSigning.sign(ipa: ipa, p12: key, password: password, profiles: profiles, bundleID: bundleID.trimmingCharacters(in: .whitespacesAndNewlines), removeExtensions: removeExtensions)
+            UserDefaults.standard.set(signed?.bundle, forKey: "violet.lastBundle")
+            return ""
         }
     }
 

@@ -126,9 +126,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         
         // Register default settings before doing anything else.
         UserDefaults.registerDefaults()
+        #if os(iOS)
+        UserDefaults.standard.isBackgroundRefreshEnabled = false
+        #else
         BackgroundServiceManager.ensureBackgroundServicesStarted()
         syncMinimuxerBackendFromUserDefaults()
-
+        #endif
         SideStoreLogging.setLogging(UserDefaults.standard.isSideStoreVerboseLoggingEnabled)
         AltSign.setLogging(UserDefaults.standard.isAltSignVerboseLoggingEnabled)
         minimuxerSetLogging(UserDefaults.standard.isMinimuxerVerboseLoggingEnabled)
@@ -139,13 +142,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 //        UserDefaults.standard.setValue(true, forKey: "com.apple.CoreData.SQLDebug")
         
 
-        // Trigger daily boot sync for Anisette servers if needed
-        if !UserDefaults.standard.useOnDeviceAnisette{
-            Task.detached {
-                await AnisetteServersManager.shared.performDailySyncIfNeeded()
-            }
-        }
-
         // Recreate Database if requested
         // NOTE: Userdefaults are local to the SideStore.app sandbox and are not shared
         if UserDefaults.standard.recreateDatabaseOnNextStart{
@@ -154,13 +150,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             
             // re-create database
             DatabaseManager.recreateDatabase()
-        }
-        
-        
-        Task.detached {
-            debugLog("[AppDelegate] Boot sequence starting...")
-            await AppBootManager.shared.performBootSequence()
-            debugLog("[AppDelegate] Boot sequence completed.")
         }
         
         
@@ -208,7 +197,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         UserDefaults.standard.isDebugModeEnabled = true
         #endif
         
-        self.prepareForBackgroundFetch()
+        application.setMinimumBackgroundFetchInterval(UIApplication.backgroundFetchIntervalNever)
         
         return true
     }
