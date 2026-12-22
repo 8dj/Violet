@@ -10,8 +10,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   screens:
-    runs-on: macos-26-intel
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,14 +24,20 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/DD
-          key: violet-simulator-${{ github.run_id }}
-          restore-keys: violet-simulator-
+          key: violet-simulator-${{ matrix.os }}-${{ github.run_id }}
+          restore-keys: violet-simulator-${{ matrix.os }}-
       - name: Test Violet in the simulator and photograph its screens
         run: python3 scripts/ci/screens.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Violet-screenshots
+          name: Violet-screenshots-${{ matrix.os }}
           path: screens/*.png
+      # Kept even when a check fails, so the next try starts from here.
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/DD
+          key: violet-simulator-${{ matrix.os }}-${{ github.run_id }}

@@ -1,6 +1,6 @@
 """Builds Violet for the simulator, signs and installs test apps through its real code, checks the
 on-device HTTPS server, and photographs the main screens."""
-import base64, json, os, plistlib, shutil, subprocess, sys, time, zipfile
+import base64, json, os, platform, plistlib, re, shutil, subprocess, sys, time, zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
@@ -31,15 +31,35 @@ print("Using", phone["name"], next(r for r in devices if phone in devices[r]))
 udid = phone["udid"]
 subprocess.run(["xcrun", "simctl", "boot", udid])
 start = time.time()
-with open(work / "sim.log", "w") as log:
-    code = subprocess.call(["xcodebuild", "-project", "AltStore.xcodeproj", "-scheme", "SideStore", "-configuration", "Debug", "-sdk",
-                            "iphonesimulator", "-destination", f"id={udid}", "-derivedDataPath", str(work / "DD"), "CODE_SIGN_IDENTITY=-",
-                            "DEVELOPMENT_TEAM=XYZ0123456", "ORG_IDENTIFIER=com.SideStore", "AD_HOC_CODE_SIGNING_ALLOWED=YES", "COMPILER_INDEX_STORE_ENABLE=NO",
-                            "-skipPackagePluginValidation", "-skipMacroValidation", "build"], stdout=log, stderr=log)
+
+
+def build(*extra):
+    with open(work / "sim.log", "w") as log:
+        return subprocess.call(["xcodebuild", "-project", "AltStore.xcodeproj", "-scheme", "SideStore", "-configuration", "Debug", "-sdk",
+                                "iphonesimulator", "-destination", f"id={udid}", "-derivedDataPath", str(work / "DD"), "CODE_SIGN_IDENTITY=-",
+                                "DEVELOPMENT_TEAM=XYZ0123456", "ORG_IDENTIFIER=com.SideStore", "AD_HOC_CODE_SIGNING_ALLOWED=YES", "COMPILER_INDEX_STORE_ENABLE=NO",
+                                "-skipPackagePluginValidation", "-skipMacroValidation", *extra, "build"], stdout=log, stderr=log)
+
+
+stubs = work / "DD/stubs.o"
+flags = [f"OTHER_LDFLAGS=$(inherited) {stubs}"] if stubs.exists() else []
+code = build(*flags)
+if code and platform.machine() == "x86_64":
+    # SideStore's device libraries have no Intel simulator version. Violet never calls them on iOS, so empty stand-ins are enough here.
+    names = sorted(set(re.findall(r'^\s+"_([A-Za-z0-9_]+)", referenced from:', (work / "sim.log").read_text(errors="replace"), re.M)))
+    if names:
+        print("Standing in for", len(names), "device functions")
+        source = work / "stubs.c"
+        known = set((work / "DD/stubs.txt").read_text().split()) if (work / "DD/stubs.txt").exists() else set()
+        known.update(names)
+        (work / "DD/stubs.txt").write_text("\n".join(sorted(known)))
+        source.write_text("#include <stdlib.h>\n#pragma clang diagnostic ignored \"-Wincompatible-library-redeclaration\"\n" + "".join(f"void {n}(void) {{ abort(); }}\n" for n in sorted(known)))
+        subprocess.run(["xcrun", "-sdk", "iphonesimulator", "clang", "-target", "x86_64-apple-ios15.0-simulator", "-c", source, "-o", stubs], check=True)
+        code = build(f"OTHER_LDFLAGS=$(inherited) {stubs}")
 print("build took", int(time.time() - start), "s")
 if code:
     lines = (work / "sim.log").read_text(errors="replace").splitlines()
-    for line in sorted({l for l in lines if ": error:" in l or l.startswith(("error:", "ld:"))})[:60]:
+    for line in sorted({l for l in lines if "error:" in l or l.startswith("ld:") or "referenced from:" in l})[:60]:
         print("::error::" + line[:400])
     print("\n".join(l[:300] for l in lines[-15:]))
     sys.exit(1)
