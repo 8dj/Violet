@@ -1,0 +1,103 @@
+name: Publish Violet Beta 9
+on:
+  push:
+    branches: [publish/violet-beta-9]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    if: github.repository == '8dj/Violet'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check and package build 0708
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 8dj/Violet
+        run: |
+          set -euo pipefail
+          gh api repos/8dj/Violet/actions/artifacts/17568240358/zip > build.zip
+          echo '0ebebc13b1e2d28f3d7b05964ea0691549c6f11bdeb7558193d07d7722fb9c1e  build.zip' | sha256sum -c -
+          unzip build.zip Violet.ipa
+          mv Violet.ipa Violet-Beta-9.ipa
+          python3 - <<'PY'
+          import plistlib
+          from zipfile import ZipFile
+          full, lite = 'Violet-Beta-9.ipa', 'Violet-Beta-9-NoWidget.ipa'
+          app = 'Payload/SideStore.app/'
+          plugins = app + 'PlugIns/'
+          with ZipFile(full) as z:
+              assert z.testzip() is None
+              info = plistlib.loads(z.read(app + 'Info.plist'))
+              assert info['CFBundleDisplayName'] == 'Violet'
+              assert info['CFBundleIdentifier'] == 'com.8dj.Violet'
+              assert int(info['CFBundleVersion']) == 708
+              assert info['NSFaceIDUsageDescription']
+              assert 'stikdebug' in info['LSApplicationQueriesSchemes']
+              assert 'UIBackgroundModes' not in info
+              binary = z.read(app + info['CFBundleExecutable'])
+              assert binary[:8] == bytes.fromhex('cffaedfe0c000001'), 'main executable is not arm64'
+              assert {f.split('/')[3] for f in z.namelist() if f.startswith(plugins) and f != plugins} == {'AltWidgetExtension.appex'}
+              with ZipFile(lite, 'w') as w:
+                  for i in z.infolist():
+                      if not i.filename.startswith(plugins):
+                          w.writestr(i, z.read(i))
+          with ZipFile(full) as z, ZipFile(lite) as w:
+              assert w.testzip() is None
+              assert set(w.namelist()) == {f for f in z.namelist() if not f.startswith(plugins)}
+              assert all(w.read(f) == z.read(f) for f in w.namelist())
+              assert not any('.appex/' in f for f in w.namelist())
+          PY
+          sha256sum *.ipa | tee checksums.txt
+      - name: Publish both IPAs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 8dj/Violet
+        run: |
+          cat > notes.md <<'NOTES'
+          Build 0708 for iOS 15 and later. Sign the IPA before installing.
+
+          - **Violet-Beta-9-NoWidget.ipa** is recommended. It needs one provisioning profile.
+          - **Violet-Beta-9.ipa** includes the widget, which needs its own profile coverage.
+
+          **Before updating:** export a certificate backup in Beta 8. Sign Beta 9 with the same certificate and bundle ID, or saved certificates may not carry over.
+
+          ## New
+
+          - Install signed apps straight from Violet, without an Apple ID, computer or pairing file.
+          - Redesigned My Apps. Signing now lives there instead of in a second tab.
+          - Add `.dylib` and `.deb` tweaks. Many tweaks also need `ellekit.dylib`.
+          - Change the minimum iOS version, remove device limits, show an app's files in Files, and remove custom URL links.
+          - Import a P12 and its profiles together, or open them from Files.
+          - See when a new Violet beta is out, or when a source has a newer version of an app you signed.
+          - The original Violet icon is back, and every alternate icon is redrawn from it.
+
+          ## Fixed
+
+          - One expired profile no longer blocks signing.
+          - Violet can sign its own updates when it uses a different bundle ID.
+          - Apple Watch apps and extensions your profile doesn't cover are removed, so they can't break installation.
+          - Violet Lock no longer locks you out after the device passcode is removed.
+          - Web links ask before downloading an IPA.
+          - Temporary copies of imported certificates are deleted.
+          - Setup no longer asks for an Apple ID or pairing file.
+
+          ## Privacy
+
+          To show its install prompt, iOS needs a small web page. Violet gets it from `api.palera.in`, which receives the app's name, bundle ID and version. Your IPA never leaves your device. You can change this service on the Install screen.
+
+          ## Testing
+
+          Automated tests signed a test app, checked it with Apple's codesign, loaded tweaks and served the IPA locally. Installation, Face ID and the new screens still need testing on a physical iPhone.
+          NOTES
+          gh release create violet-v0.7.0-beta.9 Violet-Beta-9-NoWidget.ipa Violet-Beta-9.ipa \
+            --target 678bfed72eb01009e12b6e308bfdc2a04973e6cb --prerelease --title 'Violet 0.7.0 Beta 9' --notes-file notes.md
+      - name: Verify published downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 8dj/Violet
+        run: |
+          set -euo pipefail
+          gh release download violet-v0.7.0-beta.9 --pattern '*.ipa' --dir published
+          cd published
+          sha256sum --check ../checksums.txt
