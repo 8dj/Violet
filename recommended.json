@@ -27,14 +27,6 @@
     {
       "identifier": "altstore.oatmealdome.me",
       "sourceURL": "https://altstore.oatmealdome.me"
-    },
-    {
-      "identifier": "altstore.ignitedemulator.com",
-      "sourceURL": "https://altstore.ignitedemulator.com/"
-    },
-    {
-      "identifier": "repos.yattee.stream/alt/apps.json",
-      "sourceURL": "https://repos.yattee.stream/alt/apps.json"
     }
   ],
   "blocked": []
