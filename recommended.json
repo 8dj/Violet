@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "default": [
+    {
+      "identifier": "com.8dj.Violet.source"
+    },
+    {
+      "identifier": "community-apps.sidestore.io/sidecommunity.json",
+      "sourceURL": "https://community-apps.sidestore.io/sidecommunity.json"
+    },
+    {
+      "identifier": "stikdebug.xyz/index.json",
+      "sourceURL": "https://stikdebug.xyz/index.json"
+    },
+    {
+      "identifier": "github.com/livecontainer/livecontainer/releases/download/1.0/apps.json",
+      "sourceURL": "https://github.com/LiveContainer/LiveContainer/releases/download/1.0/apps.json"
+    },
+    {
+      "identifier": "alt.getutm.app",
+      "sourceURL": "https://alt.getutm.app"
+    },
+    {
+      "identifier": "provenance-emu.com/apps.json",
+      "sourceURL": "https://provenance-emu.com/apps.json"
+    },
+    {
+      "identifier": "altstore.oatmealdome.me",
+      "sourceURL": "https://altstore.oatmealdome.me"
+    },
+    {
+      "identifier": "altstore.ignitedemulator.com",
+      "sourceURL": "https://altstore.ignitedemulator.com/"
+    },
+    {
+      "identifier": "repos.yattee.stream/alt/apps.json",
+      "sourceURL": "https://repos.yattee.stream/alt/apps.json"
+    }
+  ],
+  "blocked": []
+}

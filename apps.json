@@ -1,0 +1,42 @@
+{
+  "name": "Violet",
+  "identifier": "com.8dj.Violet.source",
+  "sourceURL": "https://raw.githubusercontent.com/8dj/Violet/source/apps.json",
+  "subtitle": "The home of Violet.",
+  "description": "Updates for Violet itself. Add more sources to find other apps.",
+  "iconURL": "https://raw.githubusercontent.com/8dj/Violet/source/icon.png",
+  "website": "https://github.com/8dj/Violet",
+  "tintColor": "#712BF3",
+  "featuredApps": [
+    "com.8dj.Violet"
+  ],
+  "apps": [
+    {
+      "name": "Violet",
+      "bundleIdentifier": "com.8dj.Violet",
+      "developerName": "8dj",
+      "subtitle": "Sign and install apps with your own certificate.",
+      "localizedDescription": "Violet signs IPA files with your own certificate and installs them right on your iPhone. No computer and no Apple ID needed.\n\n• Add an IPA and tap Install\n• Change an app’s name, icon or bundle ID\n• Add tweaks\n• Browse and update apps from sources\n\nViolet is a modified version of SideStore, released under the AGPL-3.0 license.",
+      "iconURL": "https://raw.githubusercontent.com/8dj/Violet/source/icon.png",
+      "tintColor": "#712BF3",
+      "category": "utilities",
+      "screenshotURLs": [],
+      "versions": [
+        {
+          "version": "0.7.0",
+          "date": "2026-12-22T16:21:56Z",
+          "localizedDescription": "Beta 9.",
+          "downloadURL": "https://github.com/8dj/Violet/releases/download/violet-v0.7.0-beta.9/Violet-Beta-9-NoWidget.ipa",
+          "size": 15056352,
+          "sha256": "b898ae4389987ddd2afb539f0436d142425926ca509d5839e0d7a8e69e705078",
+          "minOSVersion": "15.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
