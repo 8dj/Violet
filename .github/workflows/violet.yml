@@ -2,6 +2,7 @@ name: Build Violet IPA
 on:
   push:
     branches: ['build/violet-*']
+    paths-ignore: ['scripts/ci/screens.py', '.github/workflows/violet-screens.yml', '**.md']
   workflow_dispatch:
 permissions:
   contents: read

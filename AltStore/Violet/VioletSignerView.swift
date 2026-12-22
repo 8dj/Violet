@@ -57,10 +57,6 @@ struct VioletSignerView: View {
     var body: some View {
         NavigationView {
             Form {
-                Group {
-                    identity
-                    if !manageOnly { application }
-                }.disabled(busy || !loaded)
                 if busy {
                     Section {
                         Text(status)
@@ -68,30 +64,35 @@ struct VioletSignerView: View {
                             ProgressView(progress)
                             VioletTransferStats(progress: progress)
                             SwiftUI.Button(transfer.paused ? "Resume" : "Pause") { transfer.pause() }
-                        } else if !queue.isEmpty {
+                        } else if queue.count > 1 {
                             ProgressView(value: Double(completed), total: Double(queue.count))
                         } else { ProgressView() }
                         SwiftUI.Button("Cancel", role: .cancel) { task?.cancel(); transfer.cancel() }
                     }
-                } else if !status.isEmpty { Text(status) }
+                } else if !status.isEmpty { Section { Text(status) } }
                 if let failure { Section("Couldn’t finish") { Text(failure).foregroundColor(.red) } }
                 if !busy, let item = mostRecent {
                     Section("Signed") {
                         VioletRecordRow(record: item)
                         ForEach(item.notes ?? [], id: \.self) { Text($0).font(.footnote).foregroundColor(.secondary) }
-                        SwiftUI.Button { installing = item } label: { Label("Install", systemImage: "arrow.down.app.fill").font(.headline) }
+                        if item.install != false {
+                            SwiftUI.Button { installing = item } label: { Label("Install", systemImage: "arrow.down.app.fill").font(.headline) }
+                        }
                         SwiftUI.Button {
                             do { exporting = try item.copyForSharing() } catch { failure = error.localizedDescription }
                         } label: { Label("Save to Files", systemImage: "folder") }
                     }
                 }
+                Group {
+                    if !manageOnly { application }
+                    identity
+                }.disabled(busy || !loaded)
+            }
+            .safeAreaInset(edge: .bottom) {
                 if !busy && !manageOnly && !queue.isEmpty {
-                    Section {
-                        SwiftUI.Button { sign() } label: {
-                            Text(mostRecent != nil ? "Sign Again" : queue.count == 1 ? "Sign" : "Sign \(queue.count) Apps").font(.headline).frame(maxWidth: .infinity)
-                        }.modifier(VioletMainButton()).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                            .disabled(key == nil || profiles.isEmpty)
-                    }
+                    SwiftUI.Button { sign() } label: {
+                        Text(mostRecent != nil ? "Sign Again" : queue.count == 1 ? "Sign" : "Sign \(queue.count) Apps").font(.headline).frame(maxWidth: .infinity)
+                    }.modifier(VioletMainButton()).disabled(key == nil || profiles.isEmpty).padding(.horizontal, 20).padding(.bottom, 8)
                 }
             }
             .modifier(VioletFormBackground())
