@@ -60,8 +60,12 @@ struct VioletSettings: View {
 
             Section("Storage") {
                 SwiftUI.Button(action: clear) {
-                    HStack { Label("Clear Cache", systemImage: "trash"); Spacer(); if cleared { Text("Cleared").foregroundColor(.secondary) } }
-                }.foregroundColor(.primary)
+                    HStack {
+                        Label { Text("Clear Cache").foregroundColor(.primary) } icon: { Image(systemName: "trash").foregroundColor(VioletBrand.tint) }
+                        Spacer()
+                        if cleared { Text("Cleared").foregroundColor(.secondary) }
+                    }.contentShape(Rectangle())
+                }
                 if !saved.isEmpty {
                     row("Older Saved Apps", "archivebox", "\(saved.count)") { VioletSettings.page("Older Saved Apps", VioletSavedView()) }
                 }

@@ -19,6 +19,18 @@ enum VioletInstallMethod: String {
     }
 }
 
+/// Asks iOS for a little more time after leaving Violet, and gives it back when that time is up.
+@MainActor
+final class VioletPatience {
+    private var task = UIBackgroundTaskIdentifier.invalid
+    init(_ name: String) { task = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.end() } } }
+    func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
+}
+
 /// Shows iOS's own install prompt and waits until the app has arrived.
 @MainActor
 final class VioletInstaller: NSObject, SFSafariViewControllerDelegate {
@@ -61,7 +73,7 @@ final class VioletInstaller: NSObject, SFSafariViewControllerDelegate {
 
         let idle = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
-        let background = UIApplication.shared.beginBackgroundTask(withName: "Violet install")
+        let patience = VioletPatience("Violet install")
         let page = SFSafariViewController(url: server.start)
         page.delegate = self
         page.preferredControlTintColor = VioletBrand.violet
@@ -80,12 +92,13 @@ final class VioletInstaller: NSObject, SFSafariViewControllerDelegate {
             watchdog.cancel()
             server.stop()
             UIApplication.shared.isIdleTimerDisabled = idle
-            UIApplication.shared.endBackgroundTask(background)
+            patience.end()
         }
-        var closed = false, arrived = false
+        var closed = false, arrived = false, asked = method == .web
         loop: for await event in events {
             last = Date()
             switch event {
+            case .asked: asked = true
             case .sending(let value):
                 sending = true
                 progress(value * 0.8)
@@ -101,6 +114,8 @@ final class VioletInstaller: NSObject, SFSafariViewControllerDelegate {
         try Task.checkCancellation()
         guard arrived else {
             if sending { throw VioletError("iOS stopped downloading the app. Try again.") }
+            // Closing the page is normal. iOS never fetching the manifest means it didn't trust the connection.
+            if !asked { throw VioletError("iOS didn’t accept Violet’s connection. Check that Violet is switched on in Settings → General → About → Certificate Trust Settings, or pick Website under Install Method.") }
             throw CancellationError()
         }
         // iOS checks the signature after it has the file. The app's marker appears once it is really installed.
@@ -199,8 +214,8 @@ struct VioletInstallSetup: View {
                 server?.stop()
                 server = next
                 // Safari takes over the screen, so keep answering for a moment.
-                let task = UIApplication.shared.beginBackgroundTask(withName: "Violet profile")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 25) { UIApplication.shared.endBackgroundTask(task) }
+                let patience = VioletPatience("Violet profile")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 25) { patience.end() }
                 // Only Safari can hand a profile to Settings, whatever the default browser is.
                 var opened = false
                 if #available(iOS 17, *), let safari = URL(string: "x-safari-" + next.profile.absoluteString) { opened = await UIApplication.shared.open(safari) }

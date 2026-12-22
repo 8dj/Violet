@@ -32,6 +32,7 @@ enum VioletSimulator {
                     for app in InstalledApp.fetchAppsForRefreshingAll(in: DatabaseManager.shared.viewContext).prefix(1) {
                         await install(.refresh(app), "refresh " + app.name, note)
                     }
+                    if let violet = InstalledApp.fetchAltStore(in: DatabaseManager.shared.viewContext) { await install(.refresh(violet), "Violet signs itself", note) }
                     note("installed: \(InstalledApp.all(in: DatabaseManager.shared.viewContext).map { "\($0.name) \($0.version) \($0.resignedBundleIdentifier) \(FileManager.default.fileExists(atPath: $0.fileURL.path))" }.sorted())")
                 }
                 if defaults.bool(forKey: "violetSource") {

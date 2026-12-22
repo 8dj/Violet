@@ -691,7 +691,11 @@ private extension MyAppsViewController
             }
         }
         dataSource.prefetchHandler = { (item, indexPath) in
+            #if os(iOS)
+            return await item.violetIcon()
+            #else
             return try await item.loadIcon()
+            #endif
         }
         dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
             let cell = cell as! InstalledAppCollectionViewCell
@@ -769,7 +773,11 @@ private extension MyAppsViewController
             }
         }
         dataSource.prefetchHandler = { (item, indexPath) in
+            #if os(iOS)
+            return await item.violetIcon()
+            #else
             return try await item.loadIcon()
+            #endif
         }
         dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
             let cell = cell as! InstalledAppCollectionViewCell

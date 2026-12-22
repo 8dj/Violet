@@ -245,7 +245,6 @@ public class DatabaseManager: @unchecked Sendable
                 storeApp.source = altStoreSource
             }
                         
-            storeApp.applyVioletBranding()
             let serialNumber = CertificateManager.shared.getSigningCertificate(at: Bundle.Info.activeBundleURL)?.serialNumber
             
             let installedApp: InstalledApp

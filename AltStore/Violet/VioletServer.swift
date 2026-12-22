@@ -5,7 +5,7 @@ import Security
 /// Hands one signed IPA to iOS over this device's loopback address only.
 /// With a trusted chain, the manifest and the app both travel over HTTPS and nothing leaves the device.
 final class VioletServer: @unchecked Sendable {
-    enum Event: Sendable { case sending(Double), sent, failed, closed }
+    enum Event: Sendable { case asked, sending(Double), sent, failed, closed }
     private let file: URL?
     private let size: UInt64
     private let chain: VioletTrust.Chain?
@@ -139,6 +139,7 @@ final class VioletServer: @unchecked Sendable {
         case "/\(token)/install":
             send(connection, "200 OK", "text/html; charset=utf-8", UInt64(page.count), head ? nil : page)
         case "/\(token)/manifest.plist" where !manifestData.isEmpty:
+            report(.asked)
             send(connection, "200 OK", "text/xml; charset=utf-8", UInt64(manifestData.count), head ? nil : manifestData)
         case "/\(token)/Violet.mobileconfig" where !profileData.isEmpty:
             send(connection, "200 OK", "application/x-apple-aspen-config", UInt64(profileData.count), head ? nil : profileData)

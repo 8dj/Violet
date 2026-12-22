@@ -2,6 +2,7 @@
 import UIKit
 import CoreData
 import SideSign
+import Nuke
 
 struct VioletBox<Value>: @unchecked Sendable { let value: Value }
 
@@ -169,7 +170,18 @@ enum VioletPipeline {
         }
         let result = try await remember(signed, copy: copy, slot: slot, facts: facts, serial: identity.serial, context: context)
         saved = true
-        if isViolet { try await VioletInstaller.install(signed) { progress.completedUnitCount = 75 + Int64($0 * 24) } }
+        if isViolet {
+            do { try await VioletInstaller.install(signed) { progress.completedUnitCount = 75 + Int64($0 * 24) } } catch {
+                // Still the old version, so keep offering the update.
+                let box = VioletBox(value: (context, result.objectID)), running = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                await context.perform {
+                    guard let running, let app = try? box.value.0.existingObject(with: box.value.1) as? InstalledApp else { return }
+                    app.version = running
+                    try? box.value.0.save()
+                }
+                throw error
+            }
+        }
         progress.completedUnitCount = 100
         VioletLibrary.widget(identity.until, signed: signed.name)
         return result
@@ -246,6 +258,22 @@ enum VioletPipeline {
             return VioletBox(value: app)
         }
         return result.value
+    }
+}
+
+extension InstalledApp {
+    /// Many apps keep their icon inside a compiled asset catalog, which SideStore can't read.
+    @MainActor
+    func violetIcon() async -> UIImage? {
+        if let icon = try? await loadIcon() { return icon }
+        if let bundle = Bundle(url: fileURL) {
+            let primary = (bundle.infoDictionary?["CFBundleIcons"] as? [String: Any])?["CFBundlePrimaryIcon"] as? [String: Any]
+            for name in [primary?["CFBundleIconName"] as? String, "AppIcon"].compactMap({ $0 }) {
+                if let icon = UIImage(named: name, in: bundle, compatibleWith: nil) { return icon }
+            }
+        }
+        if let url = storeApp?.iconURL, let icon = try? await ImagePipeline.shared.image(for: url) { return icon }
+        return UIImage(systemName: "app.dashed")?.withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
     }
 }
 
