@@ -14,6 +14,9 @@ extension TabBarController
     private enum Tab: Int, CaseIterable
     {
         case myApps
+        #if os(iOS)
+        case signing
+        #endif
         case sources
         case browse
         case settings
@@ -22,6 +25,9 @@ extension TabBarController
         {
             switch self
             {
+            #if os(iOS)
+            case .signing: return "signing"
+            #endif
             case .sources: return "sources"
             case .browse: return "browse"
             case .myApps: return "myApps"
@@ -100,6 +106,14 @@ final class TabBarController: UITabBarController
         debugLog("[TabBarController] viewDidLoad()")
         
         #if os(iOS)
+        if var controllers = viewControllers, controllers.count == Tab.allCases.count - 1 {
+            let desk = UIHostingController(rootView: VioletSigningDesk())
+            desk.title = "Signing"
+            let nav = UINavigationController(rootViewController: desk)
+            nav.tabBarItem = UITabBarItem(title: "Signing", image: UIImage(systemName: "signature"), tag: 0)
+            controllers.insert(nav, at: Tab.signing.rawValue)
+            viewControllers = controllers
+        }
         if let navigation = self.viewControllers?[Tab.myApps.rawValue] as? UINavigationController {
             let home = UIHostingController(rootView: VioletHome())
             home.title = "My Apps"

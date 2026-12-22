@@ -22,6 +22,7 @@ struct VioletExpected: Sendable {
     var digest: String?
 
     func verify(_ url: URL) throws {
+        guard size != nil || digest != nil else { return }
         let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
         if let size, size > 0, bytes.count != size { throw VioletError("File size differs from the source. Download again.") }
         if let digest, !digest.isEmpty {
@@ -79,6 +80,9 @@ enum VioletLibrary {
         if let id = expected.id, app.bundleIdentifier != id { throw VioletError("The app ID differs from the source.") }
         if let version = expected.version, app.version != version { throw VioletError("The downloaded version differs from the source.") }
         if let build = expected.build, !build.isEmpty, app.buildVersion != build { throw VioletError("Unexpected build number.") }
+        if expected.id != nil, !ProcessInfo.processInfo.isOperatingSystemAtLeast(app.minimumiOSVersion) {
+            throw VioletError("This app needs a newer version of iOS.")
+        }
         let permissions = app.infoPlist.keys.filter { $0.hasSuffix("UsageDescription") }.sorted()
         let binary = app.dumpMachOInfo().split(separator: "\n").filter { $0.hasPrefix("Architectures:") || $0.hasPrefix("Encrypted") }.joined(separator: "\n")
         let minimum = app.minimumiOSVersion

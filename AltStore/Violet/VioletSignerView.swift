@@ -32,6 +32,7 @@ struct VioletSignerView: View {
     @State private var editing = false
     @State private var selection: Input?
     @State private var exporting: URL?
+    @State private var mostRecent: VioletRecord?
     @State private var backupPassword = ""
     @State private var queue = [VioletRecord]()
     @State private var options = VioletOptions()
@@ -68,7 +69,28 @@ struct VioletSignerView: View {
                         SwiftUI.Button("Cancel", role: .cancel) { task?.cancel(); transfer.cancel() }
                     }
                 } else if !status.isEmpty { Text(status) }
-                if let failure { Text(failure).foregroundColor(.red) }
+                if let failure {
+                    Section("Couldn’t finish") {
+                        Text(failure).foregroundColor(.red)
+                        DisclosureGroup("What to check") {
+                            Text("Confirm the P12 password and expiration dates. Each retained extension needs coverage from the same team. For a download mismatch, refresh the source before trying again.")
+                        }
+                    }
+                }
+                if !busy, let item = mostRecent {
+                    Section("Saved in Library") {
+                        VioletRecordRow(record: item)
+                        SwiftUI.Button("Save to Files") {
+                            do {
+                                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                                let copy = folder.appendingPathComponent(item.filename)
+                                try FileManager.default.copyItem(at: item.url, to: copy)
+                                exporting = copy
+                            } catch { failure = error.localizedDescription }
+                        }
+                    }
+                }
                 if !busy && !manageOnly && !queue.isEmpty {
                     SwiftUI.Button(queue.count == 1 ? "Sign & Save to Library" : "Sign \(queue.count) IPAs") { sign() }
                         .disabled(key == nil || profiles.isEmpty)
@@ -127,7 +149,12 @@ struct VioletSignerView: View {
                 SecureField("P12 password", text: $password)
                     .textInputAutocapitalization(.never).disableAutocorrection(true)
                 Toggle("Remember password", isOn: $remember)
-                if remember { Text("Verify or sign once. Unlock future use with Face ID, Touch ID or your device passcode.").font(.footnote) }
+                if remember {
+                    Text("Verify or sign once. Unlock future use with Face ID, Touch ID or your device passcode.").font(.footnote)
+                    if vault.saved != nil && !manageOnly && !editing && vault.draft == nil {
+                        SwiftUI.Button("Verify & Remember") { verify(false) }
+                    }
+                }
             }
             if !manageOnly && vault.saved != nil && vault.draft == nil {
                 SwiftUI.Button(editing ? "Hide Details" : "Manage Certificates") { editing.toggle() }
@@ -269,6 +296,7 @@ struct VioletSignerView: View {
     }
 
     private func prepare(_ items: [VioletRecord]) {
+        mostRecent = nil
         queue = items
         options = VioletOptions()
         if items.count == 1, let item = items.first,
@@ -317,6 +345,7 @@ struct VioletSignerView: View {
                     let item = try await Task.detached { try VioletLibrary.inspect(source, expected: checks) }.value
                     items.append(item)
                 }
+                try Task.checkCancellation()
                 prepare(items)
                 return "Saved to Library."
             }
@@ -368,7 +397,10 @@ struct VioletSignerView: View {
             let files = profiles
             let shouldSave = remember && !remembered
             _ = try await Task.detached { try VioletIdentity.save(key: key, password: secret, profiles: files) }.value
-            if shouldSave { try VioletSecret.remember(secret, for: key) }
+            if shouldSave {
+                do { try VioletSecret.remember(secret, for: key) }
+                catch { try reload(); throw error }
+            }
             try reload()
             if !remembered { password = secret }
         }
@@ -398,7 +430,7 @@ struct VioletSignerView: View {
                 let result = try await VioletSigning.sign(ipa: item.url, p12: bytes, password: secret, profiles: profiles, options: options)
                 defer { try? FileManager.default.removeItem(at: result.url.deletingLastPathComponent()) }
                 try Task.checkCancellation()
-                _ = try await Task.detached { try VioletLibrary.inspect(result.url, signed: result) }.value
+                mostRecent = try await Task.detached { try VioletLibrary.inspect(result.url, signed: result) }.value
                 UserDefaults.standard.set(result.bundle, forKey: "violet.lastBundle")
                 VioletLibrary.widget(storedExpiry, signed: result.name)
                 completed += 1

@@ -359,3 +359,56 @@ struct VioletTools: View {
     }
 }
 #endif
+
+#if os(iOS)
+struct VioletSigningDesk: View {
+    @State private var records: [VioletRecord] = []
+    @State private var chosen = Set<UUID>()
+    @State private var presented = false
+    @State private var manage = false
+    @State private var files = false
+
+    var body: some View {
+        List {
+            Section {
+                SwiftUI.Button { files = true } label: { Label("Sign from Files", systemImage: "doc.badge.plus") }
+                SwiftUI.Button { manage = true } label: { Label("Certificates & Backups", systemImage: "key.fill") }
+            }
+            Section("Sign from library") {
+                if records.isEmpty {
+                    Text("Import a file to start a signing queue. Your original IPA stays in the library.")
+                }
+                ForEach(records) { record in
+                    SwiftUI.Button {
+                        if !chosen.insert(record.id).inserted { chosen.remove(record.id) }
+                    } label: {
+                        HStack {
+                            Image(systemName: chosen.contains(record.id) ? "checkmark.circle.fill" : "circle")
+                            VioletRecordRow(record: record)
+                        }
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !chosen.isEmpty {
+                SwiftUI.Button("Review and sign \(chosen.count) IPA(s)") { presented = true }
+                    .buttonStyle(.borderedProminent).padding()
+            }
+        }
+        .modifier(VioletFormBackground())
+        .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: .violetLibraryChanged)) { _ in reload() }
+        .sheet(isPresented: $presented, onDismiss: { chosen.removeAll(); reload() }) {
+            VioletSignerView(records: records.filter { chosen.contains($0.id) })
+        }
+        .sheet(isPresented: $manage) { VioletSignerView(manageOnly: true) }
+        .sheet(isPresented: $files, onDismiss: { reload() }) { VioletSignerView() }
+    }
+
+    private func reload() {
+        records = VioletLibrary.list()
+        chosen.formIntersection(Set(records.map(\.id)))
+    }
+}
+#endif

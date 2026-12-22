@@ -31,7 +31,7 @@ private struct VioletStatusWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "VioletStatus", provider: VioletProvider()) { entry in
             if #available(iOSApplicationExtension 17, *) {
-                VioletWidgetContent(entry: entry).containerBackground(for: .widget) { Color.purple.gradient }
+                VioletWidgetContent(entry: entry).containerBackground(for: .widget) { Color.purple }
             } else {
                 VioletWidgetContent(entry: entry).padding().background(Color.purple)
             }

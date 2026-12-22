@@ -25,6 +25,7 @@ struct VioletDownloads: View {
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var repo = "8dj/Violet"
+    @AppStorage("violet.starredSources") private var sources = ""
     @State private var releases: [Release] = []
     @State private var pending: Request?
     @State private var qr = false
@@ -48,6 +49,15 @@ struct VioletDownloads: View {
                     TextField("https://…", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).disableAutocorrection(true)
                     SwiftUI.Button("Read QR Image from Files") { qr = true }
                     SwiftUI.Button("Download IPA") { if let link { pending = Request(url: link) } }.disabled(offline || link == nil)
+                    SwiftUI.Button("Star or Unstar Source URL") {
+                        guard let link else { return }
+                        var values = Set(sources.split(separator: "\n").map(String.init))
+                        if !values.insert(link.absoluteString).inserted { values.remove(link.absoluteString) }
+                        sources = values.sorted().joined(separator: "\n")
+                    }.disabled(link == nil || link?.query != nil || link?.user != nil)
+                    ForEach(sources.split(separator: "\n").map(String.init), id: \.self) { source in
+                        SwiftUI.Button("★ " + source) { address = source }
+                    }
                     SwiftUI.Button("Add as Source") {
                         if let link {
                             dismiss()
