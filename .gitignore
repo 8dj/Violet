@@ -109,3 +109,5 @@ scripts/ci/signing/.build/
 scripts/ci/signing/Package.resolved
 scripts/ci/signing/Sources/SigningCheck/Signing.swift
 scripts/ci/signing/Sources/SigningCheck/Violet*.swift
+
+__pycache__/
