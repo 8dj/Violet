@@ -17,14 +17,6 @@ enum VioletHistory {
 struct VioletFormBackground: ViewModifier {
     @AppStorage("violet.theme") var theme = "System"
     @AppStorage("violet.tint") var tint = "Violet"
-    private var accent: Color {
-        switch tint {
-        case "Mint": return .mint
-        case "Blue": return .blue
-        case "Pink": return .pink
-        default: return .purple
-        }
-    }
     @ViewBuilder func body(content: Content) -> some View {
         Group {
             if #available(iOS 16, *), theme == "OLED" {
@@ -32,7 +24,8 @@ struct VioletFormBackground: ViewModifier {
             } else { content }
         }
         .preferredColorScheme(theme == "System" ? nil : theme == "Light" ? .light : .dark)
-        .tint(accent)
+        .tint(Color(VioletBrand.color(tint)))
+        .accentColor(Color(VioletBrand.color(tint)))
     }
 }
 
@@ -52,42 +45,68 @@ struct VioletTransferStats: View {
 
 struct VioletRecordRow: View {
     let record: VioletRecord
+    var update: String? = nil
+    private var tag: (String, Color) {
+        guard let expiry = record.expiry else { return ("Not signed", .secondary) }
+        let days = Calendar.current.dateComponents([.day], from: Date(), to: expiry).day ?? 0
+        if expiry <= Date() { return ("Expired", .red) }
+        return days < 14 ? ("\(max(days, 1)) day\(days > 1 ? "s" : "") left", .orange) : ("Signed", .green)
+    }
     var body: some View {
-        HStack(spacing: 12) {
-            if let image = UIImage(contentsOfFile: record.icon.path) {
-                Image(uiImage: image).resizable().scaledToFit().frame(width: 46, height: 46).cornerRadius(11)
-            } else {
-                Image(systemName: record.expiry == nil ? "shippingbox" : "checkmark.seal.fill")
-                    .font(.title2).foregroundColor(.accentColor).frame(width: 46, height: 46)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(record.name).font(.headline)
-                Text(record.bundle).lineLimit(1).truncationMode(.middle)
-                Text(record.version + " · " + ByteCountFormatter.string(fromByteCount: Int64(record.size), countStyle: .file))
-                if let expiry = record.expiry {
-                    Text("Expires \(expiry, style: .date)").foregroundColor(expiry <= Date() ? .red : .secondary)
+        HStack(spacing: 14) {
+            Group {
+                if let image = UIImage(contentsOfFile: record.icon.path) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "app.dashed").font(.title).foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.secondary.opacity(0.12))
                 }
-            }.font(.caption).foregroundColor(.primary)
-            Spacer()
-            if record.favorite { Image(systemName: "star.fill").foregroundColor(.yellow) }
-        }.contentShape(Rectangle())
+            }
+            .frame(width: 54, height: 54).clipShape(RoundedRectangle(cornerRadius: 12.5, style: .continuous)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Text(record.name).font(.headline).foregroundColor(.primary).lineLimit(1)
+                    if record.favorite { Image(systemName: "star.fill").font(.caption2).foregroundColor(.yellow).accessibilityLabel("Starred") }
+                }
+                Text(record.version + " · " + ByteCountFormatter.string(fromByteCount: Int64(record.size), countStyle: .file))
+                    .font(.subheadline).foregroundColor(.secondary).lineLimit(1)
+                if let update { VioletChip(text: "Update to " + update, color: .blue) }
+                else { VioletChip(text: tag.0, color: tag.1) }
+            }
+            Spacer(minLength: 0)
+        }.contentShape(Rectangle()).accessibilityElement(children: .combine)
     }
 }
 
 struct VioletHome: View {
-    private enum Panel: String, Identifiable {
-        case sign, vault, jit, links, settings, detail
-        var id: String { rawValue }
+    private enum Panel: Identifiable {
+        case importFiles, certificates, jit, links
+        case sign([VioletRecord]), detail(VioletRecord), install(VioletRecord), update(URL, VioletExpected), share(URL)
+        var id: String {
+            switch self {
+            case .importFiles: return "import"
+            case .certificates: return "certificates"
+            case .jit: return "jit"
+            case .links: return "links"
+            case .sign(let items): return "sign" + items.map(\.id.uuidString).joined()
+            case .detail(let item): return "detail" + item.id.uuidString
+            case .install(let item): return "install" + item.id.uuidString
+            case .update(let url, _): return "update" + url.absoluteString
+            case .share(let url): return "share" + url.path
+            }
+        }
     }
     @State private var items = [VioletRecord]()
+    @State private var updates = [UUID: VioletUpdates.App]()
+    @State private var release: VioletUpdates.Release?
     @State private var panel: Panel?
-    @State private var selected = [VioletRecord]()
     @State private var filter = 0
     @State private var search = ""
-    @State private var identity: VioletIdentity?
+    @State private var vault = VioletIdentity.Vault()
+    @State private var chosen = Set<UUID>()
+    @State private var choosing = false
+    @State private var deleting: VioletRecord?
     @State private var error = ""
-    @AppStorage("violet.intro") private var intro = false
 
     private var visible: [VioletRecord] {
         items.filter {
@@ -98,97 +117,196 @@ struct VioletHome: View {
 
     var body: some View {
         List {
-            if !intro {
-                Section("Welcome to Violet") {
-                    Text("Import your P12 and provisioning profile in Certificates. Choose Sign to review an IPA. Find completed copies under Signed, then share or export them for installation.")
-                    SwiftUI.Button("Got it") { withAnimation { intro = true } }
-                }
-            }
             Section {
-                SwiftUI.Button { panel = .vault } label: {
-                    HStack {
-                        Image(systemName: "person.badge.shield.checkmark").font(.title2)
-                        VStack(alignment: .leading) {
-                            Text(identity?.label.components(separatedBy: "\n").first ?? "Add a signing certificate").font(.headline)
-                            if let identity {
-                                Text("Expires \(identity.expires, style: .date)").font(.caption)
-                                    .foregroundColor(identity.expires <= Date() ? .red : .secondary)
-                            } else { Text("P12 or PFX · provisioning profiles").font(.caption) }
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
+                certificate.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                actions.listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0)).listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
+            if let release {
+                Section {
+                    SwiftUI.Button { panel = .update(release.url, release.expected) } label: {
+                        Label("Violet Beta \(release.number) is available", systemImage: "sparkles").font(.headline)
                     }
                 }
-                HStack {
-                    action("Sign", "signature", .sign)
-                    action("Download", "arrow.down.circle", .links)
-                    action("JIT", "bolt.fill", .jit)
-                    action("More", "ellipsis.circle", .settings)
-                }.buttonStyle(.borderless)
             }
-            Section("IPA Library") {
-                Picker("Show", selection: $filter) {
-                    Text("All").tag(0)
-                    Text("Originals").tag(1)
-                    Text("Signed").tag(2)
-                    Text("Stars").tag(3)
-                }.pickerStyle(.segmented)
-                TextField("Search apps or bundle IDs", text: $search)
-                if visible.isEmpty { Text("No matching IPAs. Tap Sign to import from Files.").foregroundColor(.secondary) }
-                ForEach(visible) { item in
-                    SwiftUI.Button { selected = [item]; panel = .detail } label: { VioletRecordRow(record: item) }
-                        .swipeActions(edge: .leading) {
-                            SwiftUI.Button("Star") {
-                                var changed = item
-                                changed.favorite.toggle()
-                                do { try changed.persist(); reload() } catch { self.error = error.localizedDescription }
-                            }.tint(.orange)
-                        }
-                }
-                Text("Library · " + ByteCountFormatter.string(fromByteCount: Int64(items.reduce(0) { $0 + $1.size }), countStyle: .file))
-                    .font(.footnote).foregroundColor(.secondary)
-            }
-            if !error.isEmpty { Text(error).foregroundColor(.red) }
+            if !error.isEmpty { Section { Text(error).foregroundColor(.red) } }
+            if items.isEmpty { empty } else { library }
         }
         .modifier(VioletFormBackground())
+        .safeAreaInset(edge: .bottom) {
+            if choosing && !chosen.isEmpty {
+                SwiftUI.Button { panel = .sign(items.filter { chosen.contains($0.id) }) } label: {
+                    Text("Sign \(chosen.count) App\(chosen.count == 1 ? "" : "s")").frame(maxWidth: .infinity)
+                }.modifier(VioletMainButton()).padding()
+            }
+        }
         .onAppear { reload() }
+        .task { release = await VioletUpdates.violet() }
         .onReceive(NotificationCenter.default.publisher(for: .violetLibraryChanged)) { _ in reload() }
-        .sheet(item: $panel, onDismiss: {
-            reload()
-        }) { page in
+        .onReceive(NotificationCenter.default.publisher(for: .violetMenu)) { note in
+            switch note.object as? String {
+            case "link": panel = .links
+            case "jit": panel = .jit
+            case "select": withAnimation { choosing.toggle(); chosen = [] }
+            default: panel = .importFiles
+            }
+        }
+        .sheet(item: $panel, onDismiss: { choosing = false; chosen = []; reload() }) { page in
             switch page {
-            case .sign: VioletSignerView(records: selected)
-            case .vault: VioletSignerView(manageOnly: true)
+            case .importFiles: VioletSignerView()
+            case .certificates: VioletSignerView(manageOnly: true)
             case .jit: VioletJITView(items: items)
             case .links: VioletDownloads()
-            case .settings: VioletTools()
-            case .detail:
-                if let item = selected.first { VioletDetails(record: item) }
-
+            case .sign(let list): VioletSignerView(records: list)
+            case .detail(let item): VioletDetails(record: item)
+            case .install(let item): VioletInstallView(record: item)
+            case .update(let url, let expected): VioletSignerView(initialIPA: url, expected: expected)
+            case .share(let url): VioletShare(url: url)
             }
+        }
+        .alert("Delete \(deleting?.name ?? "this app")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            SwiftUI.Button("Delete", role: .destructive) {
+                guard let item = deleting else { return }
+                do { try FileManager.default.removeItem(at: item.folder) } catch { self.error = error.localizedDescription }
+                deleting = nil
+                reload()
+            }
+            SwiftUI.Button("Cancel", role: .cancel) { deleting = nil }
+        } message: { Text("This removes the IPA from Violet. An installed app stays on your iPhone.") }
+    }
+
+    private var certificate: some View {
+        SwiftUI.Button { panel = .certificates } label: {
+            HStack(spacing: 14) {
+                Image(systemName: vault.saved == nil ? "key.fill" : "checkmark.seal.fill").font(.title2)
+                    .frame(width: 46, height: 46).background(Color.white.opacity(0.18), in: Circle()).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    if let identity = vault.saved {
+                        let until = identity.usableUntil
+                        let days = Calendar.current.dateComponents([.day], from: Date(), to: until).day ?? 0
+                        Text(identity.name).font(.headline).lineLimit(1)
+                        Text(!identity.isVerified ? "Enter its password to verify" : until <= Date() ? "Expired. Replace it to keep signing"
+                             : days < 60 ? "\(max(days, 1)) day\(days > 1 ? "s" : "") left" : "Valid until \(until.formatted(date: .abbreviated, time: .omitted))")
+                            .font(.subheadline).opacity(0.85)
+                    } else {
+                        Text(vault.others == nil ? "Add your certificate" : "Choose a certificate").font(.headline)
+                        Text("P12 or PFX with its profile").font(.subheadline).opacity(0.85)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).opacity(0.7).accessibilityHidden(true)
+            }
+            .foregroundColor(.white).padding(16)
+            .background(VioletBrand.hero, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }.buttonStyle(.plain)
+    }
+
+    private var actions: some View {
+        SwiftUI.Button { panel = .importFiles } label: {
+            Label("Import & Sign IPA", systemImage: "plus").font(.headline).frame(maxWidth: .infinity)
+        }.modifier(VioletMainButton())
+    }
+
+    private var empty: some View {
+        Section {
+            VStack(spacing: 10) {
+                Image(systemName: "square.stack.3d.up").font(.system(size: 40)).foregroundColor(.secondary).accessibilityHidden(true)
+                Text("No apps yet").font(.headline)
+                Text("Import an IPA, or pick an app in Browse.").font(.subheadline).foregroundColor(.secondary).multilineTextAlignment(.center)
+            }.frame(maxWidth: .infinity).padding(.vertical, 36)
         }
     }
 
-    private func action(_ title: String, _ symbol: String, _ page: Panel) -> some View {
-        SwiftUI.Button {
-            selected = []
-            UISelectionFeedbackGenerator().selectionChanged()
-            panel = page
-        } label: {
-            VStack(spacing: 7) { Image(systemName: symbol).font(.title2); Text(title).font(.caption) }
-                .frame(maxWidth: .infinity).padding(.vertical, 6)
+    @ViewBuilder private var library: some View {
+        if items.count > 3 {
+            Section {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundColor(.secondary).accessibilityHidden(true)
+                    TextField("Search apps", text: $search).disableAutocorrection(true)
+                }
+                Picker("Show", selection: $filter) {
+                    Text("All").tag(0); Text("Unsigned").tag(1); Text("Signed").tag(2); Text("Starred").tag(3)
+                }.pickerStyle(.segmented).listRowSeparator(.hidden)
+            }
         }
+        Section {
+            if visible.isEmpty { Text("No matching apps").foregroundColor(.secondary) }
+            ForEach(visible) { item in row(item) }
+        } header: { Text("Library") } footer: {
+            Text("\(items.count) app\(items.count == 1 ? "" : "s") · " + ByteCountFormatter.string(fromByteCount: Int64(items.reduce(0) { $0 + $1.size }), countStyle: .file))
+        }
+    }
+
+    private func row(_ item: VioletRecord) -> some View {
+        HStack(spacing: 8) {
+            if choosing {
+                Image(systemName: chosen.contains(item.id) ? "checkmark.circle.fill" : "circle").font(.title3).foregroundColor(.accentColor)
+                    .accessibilityLabel(chosen.contains(item.id) ? "Selected" : "Not selected")
+            }
+            SwiftUI.Button {
+                if choosing { if !chosen.insert(item.id).inserted { chosen.remove(item.id) } } else { panel = .detail(item) }
+            } label: { VioletRecordRow(record: item, update: updates[item.id]?.version) }.buttonStyle(.plain)
+            if !choosing {
+                SwiftUI.Button(updates[item.id] != nil ? "Update" : item.expiry == nil || item.expiry! <= Date() ? "Sign" : item.install == false ? "Share" : "Install") { act(item) }
+                    .font(.subheadline.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule)
+            }
+        }
+        .padding(.vertical, 4)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            SwiftUI.Button(role: .destructive) { deleting = item } label: { Label("Delete", systemImage: "trash") }
+        }
+        .swipeActions(edge: .leading) {
+            SwiftUI.Button { star(item) } label: { Label("Star", systemImage: "star") }.tint(.orange)
+        }
+        .contextMenu {
+            SwiftUI.Button { panel = .sign([item]) } label: { Label(item.expiry == nil ? "Sign" : "Sign Again", systemImage: "signature") }
+            if item.expiry != nil { SwiftUI.Button { panel = .install(item) } label: { Label("Install", systemImage: "arrow.down.app") } }
+            SwiftUI.Button { share(item) } label: { Label("Share IPA", systemImage: "square.and.arrow.up") }
+            SwiftUI.Button { star(item) } label: { Label(item.favorite ? "Remove Star" : "Star", systemImage: "star") }
+            SwiftUI.Button(role: .destructive) { deleting = item } label: { Label("Delete", systemImage: "trash") }
+        }
+    }
+
+    private func act(_ item: VioletRecord) {
+        if let update = updates[item.id] { panel = .update(update.url, update.expected) }
+        else if item.expiry == nil || item.expiry! <= Date() { panel = .sign([item]) }
+        else if item.install == false { share(item) }
+        else { panel = .install(item) }
+    }
+
+    private func star(_ item: VioletRecord) {
+        var changed = item
+        changed.favorite.toggle()
+        do { try changed.persist(); reload() } catch { self.error = error.localizedDescription }
+    }
+
+    private func share(_ item: VioletRecord) {
+        do { panel = .share(try item.copyForSharing()) } catch { self.error = error.localizedDescription }
     }
 
     private func reload() {
-        items = VioletLibrary.list()
-        do { identity = try VioletIdentity.load().saved }
-        catch { self.error = error.localizedDescription }
+        do { vault = try VioletIdentity.load() } catch { self.error = error.localizedDescription }
+        Task { @MainActor in
+            items = await Task.detached(priority: .userInitiated) { VioletLibrary.list() }.value
+            updates = VioletUpdates.apps(items)
+        }
+    }
+}
+
+extension VioletRecord {
+    /// A named copy, so other apps see the app's name instead of App.ipa.
+    func copyForSharing() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = folder.appendingPathComponent(filename)
+        try FileManager.default.copyItem(at: url, to: copy)
+        return copy
     }
 }
 
 extension Notification.Name {
     static let violetLibraryChanged = Notification.Name("violet.library.changed")
+    static let violetMenu = Notification.Name("violet.menu")
+    static let violetFiles = Notification.Name("violet.files")
 }
 
 private struct VioletDetails: View {
@@ -197,6 +315,7 @@ private struct VioletDetails: View {
     @State private var name = ""
     @State private var deleting = false
     @State private var signing = false
+    @State private var installing = false
     @State private var sharing = false
     @State private var shared: URL?
     @State private var message = ""
@@ -205,28 +324,28 @@ private struct VioletDetails: View {
             Form {
                 VioletRecordRow(record: record)
                 Section {
-                    SwiftUI.Button("Sign a Copy") { signing = true }
-                    SwiftUI.Button("Share or Save to Files") {
-                        do {
-                            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                            let url = folder.appendingPathComponent(record.filename)
-                            try FileManager.default.copyItem(at: record.url, to: url)
-                            shared = url
-                            sharing = true
-                        } catch { message = error.localizedDescription }
+                    if record.expiry != nil {
+                        SwiftUI.Button { installing = true } label: { Label("Install", systemImage: "arrow.down.app") }
                     }
+                    SwiftUI.Button { signing = true } label: { Label(record.expiry == nil ? "Sign" : "Sign Again", systemImage: "signature") }
+                    SwiftUI.Button {
+                        do { shared = try record.copyForSharing(); sharing = true } catch { message = error.localizedDescription }
+                    } label: { Label("Share or Save to Files", systemImage: "square.and.arrow.up") }
                     if let date = record.expiry {
-                        SwiftUI.Button("Add Expiration Reminder") {
+                        SwiftUI.Button {
                             Task {
                                 do { try await VioletLibrary.remind(date, name: record.name); message = "Reminder scheduled." }
                                 catch { message = error.localizedDescription }
                             }
-                        }
+                        } label: { Label("Remind Me Before It Expires", systemImage: "bell") }
                     }
                 }
                 if !message.isEmpty { Text(message) }
-                Section("Inspector") {
+                if let notes = record.notes, !notes.isEmpty {
+                    Section("Changes in this copy") { ForEach(notes, id: \.self) { Text($0).font(.subheadline) } }
+                }
+                Section("App details") {
+                    Text(record.bundle).font(.subheadline).textSelection(.enabled)
                     Text(record.details).font(.footnote).textSelection(.enabled)
                     ForEach(record.extensions, id: \.self) { Text($0).font(.caption) }
                     if let debug = record.debug { Text(debug ? "Debug entitlement present" : "Debug entitlement absent") }
@@ -249,9 +368,10 @@ private struct VioletDetails: View {
                 }
             }
             .modifier(VioletFormBackground())
-            .navigationTitle("IPA Details").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(record.name).navigationBarTitleDisplayMode(.inline)
             .toolbar { SwiftUI.Button("Done") { dismiss() } }
             .sheet(isPresented: $signing) { VioletSignerView(records: [record]) }
+            .sheet(isPresented: $installing) { VioletInstallView(record: record) }
             .sheet(isPresented: $sharing, onDismiss: {
                 if let shared { try? FileManager.default.removeItem(at: shared.deletingLastPathComponent()); self.shared = nil }
             }) { if let shared { VioletShare(url: shared) } }
@@ -314,7 +434,7 @@ struct VioletTools: View {
     var body: some View {
         NavigationView {
             Form {
-                Section("Violet Beta 8 · 8dj") {
+                Section("Violet \(VioletBrand.label) · 8dj") {
                     Text("Certificate signing, IPA inspection and local exports. Based on SideStore.")
                     Link("GitHub", destination: URL(string: "https://github.com/8dj/Violet")!)
                     Link("Release notes", destination: URL(string: "https://github.com/8dj/Violet/releases")!)
@@ -326,6 +446,8 @@ struct VioletTools: View {
                     Picker("Accent", selection: $tint) {
                         ForEach(["Violet", "Blue", "Pink", "Mint"], id: \.self) { Text($0) }
                     }
+                    .onChange(of: theme) { _ in VioletBrand.apply() }
+                    .onChange(of: tint) { _ in VioletBrand.apply() }
                     Toggle("Offline signing", isOn: $offline)
                     Text("Blocks signing downloads, GitHub checks and online revocation checks. Sources and Browse use their own connections.").font(.footnote)
                     Toggle("Lock Violet", isOn: Binding(get: { lock }, set: { enabled in
@@ -356,59 +478,6 @@ struct VioletTools: View {
             }.modifier(VioletFormBackground()).navigationTitle("Tools")
                 .toolbar { SwiftUI.Button("Done") { dismiss() } }
         }.navigationViewStyle(.stack)
-    }
-}
-#endif
-
-#if os(iOS)
-struct VioletSigningDesk: View {
-    @State private var records: [VioletRecord] = []
-    @State private var chosen = Set<UUID>()
-    @State private var presented = false
-    @State private var manage = false
-    @State private var files = false
-
-    var body: some View {
-        List {
-            Section {
-                SwiftUI.Button { files = true } label: { Label("Sign from Files", systemImage: "doc.badge.plus") }
-                SwiftUI.Button { manage = true } label: { Label("Certificates & Backups", systemImage: "key.fill") }
-            }
-            Section("Sign from library") {
-                if records.isEmpty {
-                    Text("Import a file to start a signing queue. Your original IPA stays in the library.")
-                }
-                ForEach(records) { record in
-                    SwiftUI.Button {
-                        if !chosen.insert(record.id).inserted { chosen.remove(record.id) }
-                    } label: {
-                        HStack {
-                            Image(systemName: chosen.contains(record.id) ? "checkmark.circle.fill" : "circle")
-                            VioletRecordRow(record: record)
-                        }
-                    }
-                }
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            if !chosen.isEmpty {
-                SwiftUI.Button("Review and sign \(chosen.count) IPA(s)") { presented = true }
-                    .buttonStyle(.borderedProminent).padding()
-            }
-        }
-        .modifier(VioletFormBackground())
-        .onAppear { reload() }
-        .onReceive(NotificationCenter.default.publisher(for: .violetLibraryChanged)) { _ in reload() }
-        .sheet(isPresented: $presented, onDismiss: { chosen.removeAll(); reload() }) {
-            VioletSignerView(records: records.filter { chosen.contains($0.id) })
-        }
-        .sheet(isPresented: $manage) { VioletSignerView(manageOnly: true) }
-        .sheet(isPresented: $files, onDismiss: { reload() }) { VioletSignerView() }
-    }
-
-    private func reload() {
-        records = VioletLibrary.list()
-        chosen.formIntersection(Set(records.map(\.id)))
     }
 }
 #endif

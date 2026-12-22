@@ -27,7 +27,7 @@ final class LaunchViewController: UIViewController {
 
         #if !os(tvOS)
             if !UserDefaults.standard.hasCompletedOnboarding {
-                let hostingController = UIHostingController(rootView: OnboardingView { [weak self] in
+                let hostingController = UIHostingController(rootView: VioletWelcome { [weak self] in
                     Task { @MainActor in
                         self?.transitionToMainInterface()
                     }

@@ -59,6 +59,18 @@ struct VioletIdentity: Codable, Equatable {
          kSecAttrAccount as String: "selected-identity"]
     }
 
+    /// The first date on which something signed with this identity stops working.
+    var usableUntil: Date {
+        profiles.compactMap { try? ALTProvisioningProfile(data: $0) }.reduce(expires) { min($0, $1.expirationDate) }
+    }
+    /// Restored backups stay unverified until their password is entered here.
+    var isVerified: Bool { expires != .distantPast }
+    var name: String {
+        let first = label.components(separatedBy: "\n").first ?? label
+        return first.components(separatedBy: ": ").last?.components(separatedBy: " (").first ?? first
+    }
+    var team: String? { profiles.lazy.compactMap { try? ALTProvisioningProfile(data: $0) }.first?.teamIdentifier }
+
     static func load() throws -> Vault {
         var request = query
         request[kSecReturnData as String] = true
@@ -78,15 +90,17 @@ struct VioletIdentity: Codable, Equatable {
         guard let certificateData = cert.data, cert.x509.expiryDate > Date() else {
             throw VioletError("The certificate is invalid or expired.")
         }
-        let parsed = try profiles.map { try ALTProvisioningProfile(data: $0) }
-        guard !parsed.isEmpty, parsed.allSatisfy({ profile in
-            profile.creationDate <= Date() && profile.expirationDate > Date() &&
-            profile.certificates.contains(where: { $0.data == certificateData })
-        }) else {
-            throw VioletError("Choose valid profiles that include this certificate.")
+        // Keep usable profiles. An expired one no longer blocks the rest.
+        let usable = profiles.filter { data in
+            guard let profile = try? ALTProvisioningProfile(data: data) else { return false }
+            return profile.creationDate <= Date() && profile.expirationDate > Date() &&
+                profile.certificates.contains(where: { $0.data == certificateData })
+        }
+        guard !usable.isEmpty else {
+            throw VioletError("None of these profiles is current and matches this certificate. Import the profile that came with it.")
         }
         let details = parseCertificate(derData: certificateData)
-        let identity = Self(key: key, profiles: profiles,
+        let identity = Self(key: key, profiles: usable,
                             label: "\(cert.x509.name)\nIssuer: \(details.issuer)", expires: cert.x509.expiryDate)
         var vault = try load()
         vault.select(identity)

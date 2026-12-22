@@ -5,15 +5,6 @@ import SideSign
 import WidgetKit
 import UserNotifications
 
-struct VioletOptions: Codable {
-    var id = ""
-    var name = ""
-    var version = ""
-    var excluded = Set<String>()
-    var removeAll = false
-    var icon: Data?
-}
-
 struct VioletExpected: Sendable {
     var id: String?
     var version: String?
@@ -44,6 +35,9 @@ struct VioletRecord: Codable, Identifiable, Sendable {
     let details: String
     let debug: Bool?
     var favorite = false
+    var origin: String?
+    var install: Bool?
+    var notes: [String]?
     var folder: URL { VioletLibrary.root.appendingPathComponent(id.uuidString) }
     var url: URL { folder.appendingPathComponent("App.ipa") }
     var icon: URL { folder.appendingPathComponent("Icon.png") }
@@ -89,10 +83,13 @@ enum VioletLibrary {
         let summary = ["Build \(app.buildVersion) · iOS \(minimum.majorVersion).\(minimum.minorVersion)+", binary,
                        "Permissions\n" + permissions.joined(separator: "\n"),
                        "Entitlements\n" + app.entitlements.keys.sorted().joined(separator: "\n")].joined(separator: "\n\n")
-        let record = VioletRecord(id: UUID(), name: app.name, bundle: app.bundleIdentifier, version: app.version,
+        var record = VioletRecord(id: UUID(), name: app.name, bundle: app.bundleIdentifier, version: app.version,
                                   date: Date(), size: try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0,
                                   expiry: signed?.expires, extensions: app.appExtensions.map(\.bundleIdentifier).sorted(),
                                   details: summary, debug: signed.map { _ in app.entitlements["get-task-allow"] as? Bool == true })
+        record.origin = signed?.origin
+        record.install = signed?.allowsInstallation
+        record.notes = signed?.notes
         try Task.checkCancellation()
         try fm.createDirectory(at: record.folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
         do {
@@ -106,6 +103,22 @@ enum VioletLibrary {
         } catch {
             try? fm.removeItem(at: record.folder)
             throw error
+        }
+    }
+
+    /// The document picker leaves private copies behind. Remove them once they have been read.
+    static func discard(_ url: URL) {
+        let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/"
+        guard url.isFileURL, url.resolvingSymlinksInPath().path.hasPrefix(temp) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Clears leftovers from interrupted work. Runs once at launch, before anything uses the folder.
+    static func sweep() {
+        let fm = FileManager.default
+        for item in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            let date = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+            if Date().timeIntervalSince(date) > 3600 { try? fm.removeItem(at: item) }
         }
     }
 

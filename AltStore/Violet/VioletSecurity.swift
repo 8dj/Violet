@@ -127,7 +127,7 @@ enum VioletBackup {
             guard !identity.profiles.isEmpty, identity.profiles.allSatisfy({ (try? ALTProvisioningProfile(data: $0)) != nil }) else {
                 throw VioletError("Invalid profile in backup.")
             }
-            others.append(VioletIdentity(key: identity.key, profiles: identity.profiles, label: "Restored · verify before use", expires: .distantPast))
+            others.append(VioletIdentity(key: identity.key, profiles: identity.profiles, label: identity.label, expires: .distantPast))
         }
         vault.others = others
         try VioletIdentity.write(vault)

@@ -14,9 +14,6 @@ extension TabBarController
     private enum Tab: Int, CaseIterable
     {
         case myApps
-        #if os(iOS)
-        case signing
-        #endif
         case sources
         case browse
         case settings
@@ -25,9 +22,6 @@ extension TabBarController
         {
             switch self
             {
-            #if os(iOS)
-            case .signing: return "signing"
-            #endif
             case .sources: return "sources"
             case .browse: return "browse"
             case .myApps: return "myApps"
@@ -43,6 +37,7 @@ final class TabBarController: UITabBarController
     
     private var _viewDidAppear = false
     private var imports = [URL]()
+    private var identityFiles = [URL]()
     
     private var sourcesViewController: SourcesViewController!
     private var badgeObservations = [NSKeyValueObservation]()
@@ -96,6 +91,9 @@ final class TabBarController: UITabBarController
         super.init(coder: aDecoder)
         
         NotificationCenter.default.addObserver(self, selector: #selector(TabBarController.importApp(_:)), name: AppDelegate.importAppDeepLinkNotification, object: nil)
+        #if os(iOS)
+        NotificationCenter.default.addObserver(self, selector: #selector(TabBarController.importIdentity(_:)), name: .violetFiles, object: nil)
+        #endif
         NotificationCenter.default.addObserver(self, selector: #selector(TabBarController.presentSources(_:)), name: AppDelegate.addSourceDeepLinkNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(TabBarController.openErrorLog(_:)), name: ToastView.openErrorLogNotification, object: nil)
     }
@@ -106,17 +104,18 @@ final class TabBarController: UITabBarController
         debugLog("[TabBarController] viewDidLoad()")
         
         #if os(iOS)
-        if var controllers = viewControllers, controllers.count == Tab.allCases.count - 1 {
-            let desk = UIHostingController(rootView: VioletSigningDesk())
-            desk.title = "Signing"
-            let nav = UINavigationController(rootViewController: desk)
-            nav.tabBarItem = UITabBarItem(title: "Signing", image: UIImage(systemName: "signature"), tag: 0)
-            controllers.insert(nav, at: Tab.signing.rawValue)
-            viewControllers = controllers
-        }
         if let navigation = self.viewControllers?[Tab.myApps.rawValue] as? UINavigationController {
             let home = UIHostingController(rootView: VioletHome())
             home.title = "My Apps"
+            let menu = [("Import from Files", "folder", "files"), ("Download from Link", "link", "link"),
+                        ("Select Apps", "checkmark.circle", "select"), ("Enable JIT", "bolt", "jit")].map { title, symbol, action in
+                UIAction(title: title, image: UIImage(systemName: symbol)) { _ in
+                    NotificationCenter.default.post(name: .violetMenu, object: action)
+                }
+            }
+            let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: menu))
+            more.accessibilityLabel = "More"
+            home.navigationItem.rightBarButtonItem = more
             navigation.setViewControllers([home], animated: false)
         }
         #endif
@@ -228,14 +227,37 @@ private extension TabBarController
     }
 
     #if os(iOS)
+    @objc func importIdentity(_ notification: Notification) {
+        guard let files = notification.object as? [URL] else { return }
+        self.select(.myApps)
+        identityFiles += files
+        presentNextImport()
+    }
+
     private func presentNextImport() {
-        guard !imports.isEmpty, viewIfLoaded?.window != nil else { return }
+        guard !imports.isEmpty || !identityFiles.isEmpty, viewIfLoaded?.window != nil else { return }
         guard presentedViewController == nil, selectedViewController?.presentedViewController == nil,
               UIApplication.shared.applicationState == .active else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in self?.presentNextImport() }
             return
         }
+        if !identityFiles.isEmpty {
+            let files = identityFiles
+            identityFiles = []
+            present(UIHostingController(rootView: VioletSignerView(manageOnly: true, files: files)), animated: true) { [weak self] in self?.presentNextImport() }
+            return
+        }
         let url = imports.removeFirst()
+        // A web page can open this link. Never download without asking.
+        if !url.isFileURL {
+            let alert = UIAlertController(title: "Download this app?", message: "A link wants Violet to download an IPA from \(url.host ?? "an unknown site").", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.presentNextImport() })
+            alert.addAction(UIAlertAction(title: "Download", style: .default) { [weak self] _ in
+                self?.present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true) { self?.presentNextImport() }
+            })
+            present(alert, animated: true)
+            return
+        }
         present(UIHostingController(rootView: VioletSignerView(initialIPA: url)), animated: true) { [weak self] in
             self?.presentNextImport()
         }

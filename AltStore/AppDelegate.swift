@@ -128,6 +128,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         UserDefaults.registerDefaults()
         #if os(iOS)
         UserDefaults.standard.isBackgroundRefreshEnabled = false
+        UserDefaults.standard.isBackgroundServiceEnabled = false
+        VioletLibrary.sweep()
         #else
         BackgroundServiceManager.ensureBackgroundServicesStarted()
         syncMinimuxerBackendFromUserDefaults()
@@ -322,7 +324,7 @@ private extension AppDelegate
     {
         if url.isFileURL
         {
-            guard url.pathExtension.lowercased() == "ipa" else { return false }
+            guard url.pathExtension.lowercased() == "ipa" else { return FileImportHandler.shared.handle(fileURL: url) }
 
             // Copy the shared .ipa out of its security-scoped location into a
             // temporary directory we own, so it stays readable while signing.

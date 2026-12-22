@@ -15,6 +15,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
     var window: UIWindow?
     private var shield: UIWindow?
     private var unlocking = false
+    private var prompted = false
 
     private func protect() {
         guard UserDefaults.standard.bool(forKey: "violet.lock"), shield == nil,
@@ -30,21 +31,34 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
                                      button.centerYAnchor.constraint(equalTo: controller.view.centerYAnchor)])
         overlay.rootViewController = controller
         shield = overlay
+        prompted = false
         window?.endEditing(true)
         overlay.makeKeyAndVisible()
     }
 
     private func unlock() {
         guard !unlocking, shield != nil else { return }
+        let context = LAContext()
+        var problem: NSError?
+        if !context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &problem), problem?.code == LAError.passcodeNotSet.rawValue {
+            // Without a device passcode nothing can unlock Violet. Removing one already requires knowing it.
+            UserDefaults.standard.set(false, forKey: "violet.lock")
+            removeShield()
+            return
+        }
         unlocking = true
         Task { @MainActor in
             defer { unlocking = false }
-            guard (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Violet")) == true,
+            guard (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Violet")) == true,
                   window?.windowScene?.activationState != .background else { return }
-            shield?.isHidden = true
-            shield = nil
-            window?.makeKey()
+            removeShield()
         }
+    }
+
+    private func removeShield() {
+        shield?.isHidden = true
+        shield = nil
+        window?.makeKey()
     }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions)
@@ -55,6 +69,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
         guard let _ = (scene as? UIWindowScene) else { return }
         
+        #if os(iOS)
+        VioletBrand.apply()
+        #endif
         protect()
         if let context = connectionOptions.urlContexts.first
         {
@@ -81,7 +98,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate
 
     func sceneDidBecomeActive(_ scene: UIScene)
     {
-        unlock()
+        // Ask once. Cancelling leaves the Unlock button instead of asking again.
+        if !prompted { prompted = true; unlock() }
         debugLog("[SceneDelegate] sceneDidBecomeActive() invoked")
         defer {
             // dump sidebackup logs if any

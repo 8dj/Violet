@@ -104,3 +104,8 @@ tmp
 
 scratch*.sh
 *.sh
+# Copied in by scripts/ci/signing/run.sh
+scripts/ci/signing/.build/
+scripts/ci/signing/Package.resolved
+scripts/ci/signing/Sources/SigningCheck/Signing.swift
+scripts/ci/signing/Sources/SigningCheck/Violet*.swift

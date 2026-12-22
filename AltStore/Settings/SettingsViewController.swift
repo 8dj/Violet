@@ -442,7 +442,11 @@ private extension SettingsViewController
 {
     
     private func getVersionAttributedString() -> NSAttributedString {
-        let appVersion = "Violet Beta 8 · " + Bundle.Info.activeBundleVersion
+        #if os(iOS)
+        let appVersion = "Violet \(VioletBrand.label) · " + Bundle.Info.activeBundleVersion
+        #else
+        let appVersion = "Violet · " + Bundle.Info.activeBundleVersion
+        #endif
         let iosVersion = "iOS \(UIDevice.current.systemVersion) (\(ProcessInfo.processInfo.operatingSystemBuild))"
         
         let paragraphStyle = NSMutableParagraphStyle()
@@ -673,7 +677,7 @@ private extension SettingsViewController
             {
                 settingsHeaderFooterView.secondaryLabel.text = NSLocalizedString(
                     """
-                    Choose which releases to show for apps in your sources. For Violet updates, open My Apps → Download → Check Violet Releases.\n
+                    Choose which releases to show for apps in your sources. For Violet updates, open My Apps. Violet shows a banner when a new beta is out.\n
                     Please note that these builds are experimental and may be unstable or break unexpectedly.
                     """,
                     comment: ""

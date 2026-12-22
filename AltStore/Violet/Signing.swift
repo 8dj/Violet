@@ -16,6 +16,39 @@ struct VioletSignedApp: Identifiable, Sendable {
     let expires: Date
     let devices: [[String]]
     let allowsInstallation: Bool
+    var origin = ""
+    var notes = [String]()
+}
+
+struct VioletOptions: Codable {
+    var id = ""
+    var name = ""
+    var version = ""
+    var minimum = ""
+    var excluded = Set<String>()
+    var removeAll = false
+    var dropUncovered = true
+    var anyDevice = true
+    var fileSharing = false
+    var removeSchemes = false
+    var icon: Data?
+
+    init() {}
+    // Presets saved by older versions don't have every key.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        minimum = try c.decodeIfPresent(String.self, forKey: .minimum) ?? ""
+        excluded = try c.decodeIfPresent(Set<String>.self, forKey: .excluded) ?? []
+        removeAll = try c.decodeIfPresent(Bool.self, forKey: .removeAll) ?? false
+        dropUncovered = try c.decodeIfPresent(Bool.self, forKey: .dropUncovered) ?? true
+        anyDevice = try c.decodeIfPresent(Bool.self, forKey: .anyDevice) ?? true
+        fileSharing = try c.decodeIfPresent(Bool.self, forKey: .fileSharing) ?? false
+        removeSchemes = try c.decodeIfPresent(Bool.self, forKey: .removeSchemes) ?? false
+        icon = try c.decodeIfPresent(Data.self, forKey: .icon)
+    }
 }
 
 enum VioletSigning {
@@ -66,81 +99,150 @@ enum VioletSigning {
         return url
     }
 
-    static func sign(ipa: URL, p12: Data, password: String, profiles: [Data], options: VioletOptions) async throws -> VioletSignedApp {
+    static let violetID = "com.8dj.Violet"
+
+    private static func readable(_ entitlement: String) -> String? {
+        switch entitlement {
+        case "aps-environment": return "push notifications"
+        case "com.apple.security.application-groups": return "shared app groups"
+        case "com.apple.developer.icloud-services", "com.apple.developer.icloud-container-identifiers": return "iCloud"
+        case "com.apple.developer.associated-domains": return "web links"
+        case "com.apple.developer.applesignin": return "Sign in with Apple"
+        case "com.apple.developer.healthkit": return "Health"
+        case "com.apple.developer.in-app-payments": return "Apple Pay"
+        case "com.apple.developer.networking.networkextension", "com.apple.developer.networking.vpn.api": return "VPN"
+        case "com.apple.developer.siri": return "Siri"
+        default: return nil
+        }
+    }
+
+    private static func edit(_ url: URL, _ change: (inout [String: Any]) throws -> Void) throws {
+        guard var plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any] else {
+            throw VioletError("This app has unreadable metadata.")
+        }
+        try change(&plist)
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: url, options: .atomic)
+    }
+
+    private static func checkSize(_ app: URL) throws {
+        var bytes: Int64 = 0, count = 0
+        let keys: Set<URLResourceKey> = [.fileSizeKey]
+        guard let files = FileManager.default.enumerator(at: app, includingPropertiesForKeys: Array(keys)) else { return }
+        for case let file as URL in files {
+            bytes += Int64((try? file.resourceValues(forKeys: keys))?.fileSize ?? 0)
+            count += 1
+        }
+        // The archive format used here stores sizes in 32 bits and counts in 16.
+        guard bytes < 3_900_000_000, count < 65_000 else { throw VioletError("This app is too large to sign on this device.") }
+    }
+
+    static func sign(ipa: URL, p12: Data, password: String, profiles: [Data], options: VioletOptions, tweaks: [URL] = []) async throws -> VioletSignedApp {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
 
         let key: ALTCertificate
-        do {
-            key = try ALTCertificate(p12Data: p12, password: password)
-        } catch {
-            throw VioletError("Cannot open the P12. Check its password and private key.")
-        }
+        do { key = try ALTCertificate(p12Data: p12, password: password) }
+        catch { throw VioletError("Cannot open the P12. Check its password and private key.") }
         guard key.x509.expiryDate > Date(), let der = key.data else {
             throw VioletError("The signing certificate has expired or cannot be read.")
         }
-        let available = try profiles.map { try ALTProvisioningProfile(data: $0) }
+        // One old or damaged profile must not block the others.
+        let available = profiles.compactMap { try? ALTProvisioningProfile(data: $0) }.filter { profile in
+            profile.expirationDate > Date() && profile.creationDate <= Date() &&
+            profile.certificates.contains(where: { $0.data == der })
+        }
+        guard !available.isEmpty else { throw VioletError("No current provisioning profile matches this certificate. Import a new one.") }
+
         let url = try unpack(ipa, into: root)
+        try checkSize(url)
         try Task.checkCancellation()
+        guard let original = ALTApplication(fileURL: url), let executable = original.executableURL else { throw VioletError("Invalid app bundle.") }
+        guard try !VioletMachO.isEncrypted(Data(contentsOf: executable, options: .mappedIfSafe)) else {
+            throw VioletError("This IPA is still encrypted by the App Store. Use a decrypted copy.")
+        }
+        let wanted = original.entitlements
+        var notes = [String]()
+
+        let oldID = original.bundleIdentifier
         let bundleID = options.id.trimmingCharacters(in: .whitespacesAndNewlines)
-        let info = url.appendingPathComponent("Info.plist")
-        guard var plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: info), format: nil) as? [String: Any],
-              let oldID = plist["CFBundleIdentifier"] as? String else { throw VioletError("Invalid app metadata.") }
         let newID = bundleID.isEmpty ? oldID : bundleID
-        guard VioletJIT.request(for: newID) != nil, newID != Bundle.main.bundleIdentifier || newID == oldID else {
-            throw VioletError("Use a valid app ID. Do not overwrite Violet.")
+        guard VioletJIT.request(for: newID) != nil else { throw VioletError("Use letters, numbers, dots and hyphens in the bundle ID.") }
+        // A Violet update may replace this copy, whatever ID it was signed with.
+        guard newID != Bundle.main.bundleIdentifier || oldID == violetID || oldID == newID else {
+            throw VioletError("That bundle ID belongs to Violet. Choose another one.")
         }
-        plist["CFBundleIdentifier"] = newID
-        if !options.name.isEmpty { plist["CFBundleDisplayName"] = options.name }
-        if !options.version.isEmpty {
-            guard options.version.range(of: #"^[0-9]+(\.[0-9]+){0,2}$"#, options: .regularExpression) != nil else {
-                throw VioletError("Use a numeric version like 1.2.3.")
+        let minimum = options.minimum.trimmingCharacters(in: .whitespaces)
+        for value in [options.version, minimum] where !value.isEmpty {
+            guard value.range(of: #"^[0-9]+(\.[0-9]+){0,3}$"#, options: .regularExpression) != nil else {
+                throw VioletError("Use numeric versions like 1.2.3.")
             }
-            plist["CFBundleShortVersionString"] = options.version
         }
-        if let icon = options.icon {
-            try icon.write(to: url.appendingPathComponent("VioletCustom.png"), options: .atomic)
-            let icons = ["CFBundlePrimaryIcon": ["CFBundleIconFiles": ["VioletCustom"]]]
-            plist["CFBundleIcons"] = icons
-            plist["CFBundleIcons~ipad"] = icons
-            plist["CFBundleIconFiles"] = ["VioletCustom"]
+
+        // These need their own profiles and signing rules. Leaving them in breaks installation.
+        for (folder, label) in [("Watch", "Apple Watch app"), ("Extensions", "ExtensionKit extensions"), ("AppClips", "App Clip")] {
+            let item = url.appendingPathComponent(folder)
+            if fm.fileExists(atPath: item.path) { try fm.removeItem(at: item); notes.append("Removed: \(label)") }
         }
-        try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: info, options: .atomic)
+        try? fm.removeItem(at: url.appendingPathComponent("SC_Info"))
+
+        try edit(url.appendingPathComponent("Info.plist")) { plist in
+            plist["CFBundleIdentifier"] = newID
+            if !options.name.isEmpty { plist["CFBundleDisplayName"] = options.name }
+            if !options.version.isEmpty { plist["CFBundleShortVersionString"] = options.version }
+            if !minimum.isEmpty { plist["MinimumOSVersion"] = minimum }
+            if options.anyDevice { plist["UISupportedDevices"] = nil }
+            if options.fileSharing {
+                plist["UIFileSharingEnabled"] = true
+                plist["LSSupportsOpeningDocumentsInPlace"] = true
+            }
+            if options.removeSchemes { plist["CFBundleURLTypes"] = nil }
+            if let icon = options.icon {
+                try icon.write(to: url.appendingPathComponent("VioletCustom.png"), options: .atomic)
+                let icons = ["CFBundlePrimaryIcon": ["CFBundleIconFiles": ["VioletCustom"]]]
+                plist["CFBundleIcons"] = icons
+                plist["CFBundleIcons~ipad"] = icons
+                plist["CFBundleIconFiles"] = ["VioletCustom"]
+            }
+        }
         let plugins = url.appendingPathComponent("PlugIns")
+        var removed = 0
         if fm.fileExists(atPath: plugins.path) {
             for item in try fm.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil)
                 where item.pathExtension.lowercased() == "appex" {
-                let file = item.appendingPathComponent("Info.plist")
-                guard var child = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any],
-                      let id = child["CFBundleIdentifier"] as? String else { throw VioletError("Invalid extension metadata.") }
-                if options.removeAll || options.excluded.contains(id) {
+                guard let child = ALTApplication(fileURL: item) else { throw VioletError("Invalid extension metadata.") }
+                let id = child.bundleIdentifier
+                let target = VioletPolicy.remap(id, from: oldID, to: newID)
+                let covered = target.hasPrefix(newID + ".") && available.contains { VioletPolicy.matches($0.bundleIdentifier, target) }
+                if options.removeAll || options.excluded.contains(id) || (options.dropUncovered && !covered) {
                     try fm.removeItem(at: item)
-                } else if oldID != newID {
-                    child["CFBundleIdentifier"] = VioletPolicy.remap(id, from: oldID, to: newID)
-                    try PropertyListSerialization.data(fromPropertyList: child, format: .binary, options: 0).write(to: file, options: .atomic)
+                    removed += 1
+                    continue
+                }
+                try edit(item.appendingPathComponent("Info.plist")) { plist in
+                    plist["CFBundleIdentifier"] = target
+                    if !minimum.isEmpty { plist["MinimumOSVersion"] = minimum }
                 }
             }
         }
+        if removed > 0 { notes.append("Removed: \(removed) app extension\(removed == 1 ? "" : "s")") }
+        try VioletTweaks.install(tweaks, into: url, executable: executable)
+        if !tweaks.isEmpty { notes.append("Tweaks added: \(tweaks.count)") }
         try Task.checkCancellation()
+
         guard let app = ALTApplication(fileURL: url) else { throw VioletError("Invalid app bundle.") }
         guard app.appExtensions.allSatisfy({ $0.bundleIdentifier.hasPrefix(app.bundleIdentifier + ".") }) else {
-            throw VioletError("Extensions still use the original ID. Keep that ID or remove the extensions.")
+            throw VioletError("An extension still uses the original ID. Keep that ID or remove the extension.")
         }
-        let bundles = [app] + Array(app.appExtensions)
         var selected = [ALTProvisioningProfile]()
-        for bundle in bundles {
-            guard var profile = available.filter({
-                VioletPolicy.matches($0.bundleIdentifier, bundle.bundleIdentifier) &&
-                $0.expirationDate > Date() && $0.creationDate <= Date() &&
-                $0.certificates.contains(where: { $0.data == der })
-            }).max(by: {
+        for bundle in [app] + Array(app.appExtensions) {
+            guard var profile = available.filter({ VioletPolicy.matches($0.bundleIdentifier, bundle.bundleIdentifier) }).max(by: {
                 let a = $0.bundleIdentifier == bundle.bundleIdentifier
                 let b = $1.bundleIdentifier == bundle.bundleIdentifier
                 return a == b ? $0.expirationDate < $1.expirationDate : b
             }) else {
-                throw VioletError("No valid profile matches \(bundle.bundleIdentifier) and this certificate. Choose a matching profile, use the profile’s app ID, or remove unsupported extensions.")
+                throw VioletError("Your profile doesn’t cover \(bundle.bundleIdentifier). Use the profile’s bundle ID or import a matching profile.")
             }
             profile.bundleIdentifier = bundle.bundleIdentifier
             selected.append(profile)
@@ -149,6 +251,10 @@ enum VioletSigning {
         guard selected.allSatisfy({ $0.teamIdentifier == main.teamIdentifier }) else {
             throw VioletError("All profiles must belong to one team.")
         }
+        let granted = main.entitlements
+        let lost = Set(wanted.keys.filter { granted[$0] == nil }.compactMap(readable)).sorted()
+        if !lost.isEmpty { notes.append("Not included in your profile: " + lost.joined(separator: ", ")) }
+
         let team = ALTTeam(identifier: main.teamIdentifier, name: main.teamName, type: .unknown)
         let signer = ALTSigner(team: team, certificate: key)
         try await signer.signApp(at: url, provisioningProfiles: selected)
@@ -161,8 +267,9 @@ enum VioletSigning {
         try fm.moveItem(at: output, to: result)
         let expiry = selected.reduce(key.x509.expiryDate) { min($0, $1.expirationDate) }
         return VioletSignedApp(url: result, name: app.name, bundle: app.bundleIdentifier,
-                               version: app.buildVersion, expires: expiry,
+                               version: app.version, expires: expiry,
                                devices: selected.map { $0.deviceIDs },
-                               allowsInstallation: selected.allSatisfy(supportsInstallation))
+                               allowsInstallation: selected.allSatisfy(supportsInstallation),
+                               origin: oldID, notes: notes)
     }
 }

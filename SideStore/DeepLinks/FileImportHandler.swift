@@ -46,6 +46,19 @@ public final class FileImportHandler {
         if ext == "ipa" {
             return handleIPAImport(fileURL: fileURL)
         }
+        #if os(iOS)
+        if ["p12", "pfx", "mobileprovision"].contains(ext) {
+            let folder = FileManager.default.uniqueTemporaryURL()
+            let copy = folder.appendingPathComponent(fileURL.lastPathComponent)
+            guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
+                  (try? FileManager.default.copyItem(at: fileURL, to: copy)) != nil else { return false }
+            // The tab bar may not exist yet on a cold launch.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (UIApplication.shared.applicationState == .active ? 0 : 1.5)) {
+                NotificationCenter.default.post(name: .violetFiles, object: [copy])
+            }
+            return true
+        }
+        #endif
         debugLog("[FileImportHandler] Unsupported file extension: \(ext)")
         return false
     }

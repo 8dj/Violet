@@ -1,7 +1,7 @@
 name: Build Violet IPA
 on:
   push:
-    branches: [build/violet-0707]
+    branches: ['build/violet-*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,7 +25,11 @@ jobs:
           xcrun swiftc -frontend -parse -target arm64-apple-ios15.0 AltStore/Violet/*.swift AltWidget/AltWidgetBundle.swift
           xcrun swiftc AltStore/Violet/VioletIdentity.swift AltStore/Violet/VioletLaunchPolicy.swift scripts/ci/VioletLaunchChecks.swift -o "$RUNNER_TEMP/check-launch"
           "$RUNNER_TEMP/check-launch"
-      - name: Build Violet with SideStore features
+      - name: Sign a test app, load tweaks and serve it for installation
+        run: |
+          git -C Dependencies/SideSign apply ../../scripts/violet-wildcards.patch
+          scripts/ci/signing/run.sh
+      - name: Build Violet
         run: |
           brew install ldid
           set -o pipefail
