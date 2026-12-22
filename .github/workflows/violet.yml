@@ -9,6 +9,21 @@ concurrency:
   group: violet-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  signing:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Sign a test app, load tweaks and serve it for installation
+        run: |
+          git -C Dependencies/SideSign apply ../../scripts/violet-wildcards.patch
+          scripts/ci/signing/run.sh
   ipa:
     runs-on: macos-26-intel
     timeout-minutes: 60
@@ -25,10 +40,6 @@ jobs:
           xcrun swiftc -frontend -parse -target arm64-apple-ios15.0 AltStore/Violet/*.swift AltWidget/AltWidgetBundle.swift
           xcrun swiftc AltStore/Violet/VioletIdentity.swift AltStore/Violet/VioletLaunchPolicy.swift scripts/ci/VioletLaunchChecks.swift -o "$RUNNER_TEMP/check-launch"
           "$RUNNER_TEMP/check-launch"
-      - name: Sign a test app, load tweaks and serve it for installation
-        run: |
-          git -C Dependencies/SideSign apply ../../scripts/violet-wildcards.patch
-          scripts/ci/signing/run.sh
       - name: Build Violet
         run: |
           brew install ldid
