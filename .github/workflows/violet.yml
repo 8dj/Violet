@@ -27,7 +27,11 @@ jobs:
       - name: Build Violet with SideStore features
         run: |
           brew install ldid
-          make -B build
+          set -o pipefail
+          make -B build 2>&1 | tee "$RUNNER_TEMP/build.log" || {
+            grep -E 'error: ' "$RUNNER_TEMP/build.log" | sort -u | head -35 | sed 's/^/::error::/' || true
+            exit 1
+          }
           make fakesign
           make ipa
           mv SideStore.ipa Violet.ipa
