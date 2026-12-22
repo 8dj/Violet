@@ -262,16 +262,11 @@ enum VioletPipeline {
 }
 
 extension InstalledApp {
-    /// Many apps keep their icon inside a compiled asset catalog, which SideStore can't read.
+    /// Some apps keep their icon only inside a compiled asset catalog. Use the source's picture for those.
+    /// Don't load it with UIImage(named:in:): that crashes for some of them.
     @MainActor
     func violetIcon() async -> UIImage? {
         if let icon = try? await loadIcon() { return icon }
-        if let bundle = Bundle(url: fileURL) {
-            let primary = (bundle.infoDictionary?["CFBundleIcons"] as? [String: Any])?["CFBundlePrimaryIcon"] as? [String: Any]
-            for name in [primary?["CFBundleIconName"] as? String, "AppIcon"].compactMap({ $0 }) {
-                if let icon = UIImage(named: name, in: bundle, compatibleWith: nil) { return icon }
-            }
-        }
         if let url = storeApp?.iconURL, let icon = try? await ImagePipeline.shared.image(for: url) { return icon }
         return UIImage(systemName: "app.dashed")?.withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
     }

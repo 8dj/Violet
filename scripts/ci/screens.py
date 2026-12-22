@@ -103,6 +103,29 @@ out = root / "screens"
 out.mkdir(exist_ok=True)
 
 
+def crash_report():
+    time.sleep(6)
+    reports = sorted((Path.home() / "Library/Logs/DiagnosticReports").glob("SideStore*.ips"), key=lambda f: f.stat().st_mtime)
+    if not reports:
+        print("no crash report found")
+        return
+    body = reports[-1].read_text(errors="replace")
+    try:
+        crash = json.loads(body.split("\n", 1)[1])
+        print("CRASH", crash.get("exception"), crash.get("termination"), crash.get("asi"))
+        for frame in crash["threads"][crash.get("faultingThread", 0)]["frames"][:30]:
+            print("  ", crash["usedImages"][frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile"), frame.get("sourceLine"))
+    except Exception as error:
+        print("unreadable report", error, body[:2000])
+
+
+def alive(text):
+    running = bundle in run("xcrun", "simctl", "spawn", udid, "launchctl", "list")
+    expect(running, f"Violet is still running: {text}")
+    if not running:
+        crash_report()
+
+
 def launch(*args, wait=8, limit=90):
     run("xcrun", "simctl", "terminate", udid, bundle, check=False)
     (test / "result.txt").unlink(missing_ok=True)
@@ -115,20 +138,11 @@ def launch(*args, wait=8, limit=90):
             break
     else:
         expect(False, f"Violet finished launching with {args}")
-        for report in sorted((Path.home() / "Library/Logs/DiagnosticReports").glob("*.ips"), key=lambda f: f.stat().st_mtime)[-1:]:
-            body = report.read_text(errors="replace")
-            print(report.name, body[:300])
-            try:
-                crash = json.loads(body.split("\n", 1)[1])
-                print(crash.get("exception"), crash.get("termination"), crash.get("asi"))
-                thread = crash["threads"][crash.get("faultingThread", 0)]
-                for frame in thread["frames"][:25]:
-                    print("  ", crash["usedImages"][frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile"), frame.get("sourceLine"))
-            except Exception as error:
-                print("unreadable report", error)
+        crash_report()
     time.sleep(wait)
     if len(text) > 4:
         print(text, flush=True)
+    alive(" ".join(args) or "plain launch")
     return text
 
 
