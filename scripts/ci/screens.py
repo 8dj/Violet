@@ -63,7 +63,7 @@ if code:
         print("::error::" + line[:400])
     print("\n".join(l[:300] for l in lines[-15:]))
     sys.exit(1)
-app = next((work / "DD/Build/Products/Debug-iphonesimulator").glob("*.app"))
+app = work / "DD/Build/Products/Debug-iphonesimulator/SideStore.app"
 bundle = plistlib.loads((app / "Info.plist").read_bytes())["CFBundleIdentifier"]
 expect((app / "Acknowledgements.txt").exists(), "acknowledgements are in the app")
 
@@ -116,6 +116,17 @@ def launch(*args, wait=8):
             break
     else:
         expect(False, f"Violet finished launching with {args}")
+        for report in sorted((Path.home() / "Library/Logs/DiagnosticReports").glob("*.ips"), key=lambda f: f.stat().st_mtime)[-1:]:
+            body = report.read_text(errors="replace")
+            print(report.name, body[:300])
+            try:
+                crash = json.loads(body.split("\n", 1)[1])
+                print(crash.get("exception"), crash.get("termination"), crash.get("asi"))
+                thread = crash["threads"][crash.get("faultingThread", 0)]
+                for frame in thread["frames"][:25]:
+                    print("  ", crash["usedImages"][frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile"), frame.get("sourceLine"))
+            except Exception as error:
+                print("unreadable report", error)
     time.sleep(wait)
     if len(text) > 4:
         print(text, flush=True)

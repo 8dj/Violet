@@ -1,19 +1,21 @@
 # Violet for iOS
 
-Independent modification of SideStore and AltStore, distributed under the repository's AGPL-3.0 license. The original authors' credits and source history remain intact. Violet adds local certificate signing and a new icon. Development assisted by Codex.
+Violet signs IPA files with your own certificate and installs them on your iPhone. No computer, Apple ID or pairing file.
+
+It is a modified version of SideStore, which is based on AltStore, and is distributed under the same AGPL-3.0 license. The original authors' credits and history remain intact.
+
+## How it works
+
+1. **My Apps → +** picks an IPA. Hold **+** to install from a link, change an app first, or sign without installing.
+2. Violet signs it with the certificate saved in **Settings → Certificates**. The P12, its password and the profiles stay in the device's Keychain.
+3. iOS downloads the signed app from Violet itself and asks to install it.
+
+iOS only accepts an install from a connection it trusts. On the first install Violet offers a profile holding a certificate made on that device. Its signing key is thrown away as soon as it has been used once, so the profile can't vouch for anything else. People who skip it can use a website instead, which receives the app's name, ID and version but never the app.
+
+## Source
+
+`https://raw.githubusercontent.com/8dj/Violet/source/apps.json` lists Violet's releases. It lives on the `source` branch.
 
 ## Build
 
-Enable GitHub Actions on your fork after reviewing its workflows. Push to `violet/certificate-signing` to start **Build Violet IPA**. Manual dispatch becomes available once the workflow is on the default branch. Download the artifact **Violet-resign-required**. It contains an ad hoc placeholder signature only. Use your usual sideloading tool to sign and install Violet initially. Include the widget and app groups when provisioning it. Never put a certificate, password or pairing file in GitHub.
-
-## Sign and install
-
-The usual **My Apps → +** workflow remains available. For local signing, open **Settings → Certificate Manager**. Choose a trusted unencrypted IPA, P12, password and the matching mobileprovision files. Use exact bundle IDs, including one profile per app extension. Wildcard profiles and changing app IDs are unsupported. Optionally save your identity in the on-device Keychain. Enter your password each session. Tap **Sign App**, then **Save to Files** or **Install on This Device**.
-
-Signing doesn't log into Apple. Save before closing the sheet. Installation requires working device pairing and its normal device connection. Only use profiles authorized for the device. App Store distribution profiles won't install directly. iOS verifies trust, revocation, entitlements and device eligibility. Certificate installs are separate from the Apple ID refresh database and do not automatically renew.
-
-## Device checks
-
-- Cancel pairing and verify local signing and Files export with a matching test identity.
-- Try a wrong password, expired profile and missing extension profile. Each should fail before installation.
-- On a paired device, install a test app and verify it launches. Confirm the usual account-based import and refresh still work.
+Pushing to a `build/violet-*` branch builds an unsigned IPA on GitHub Actions. Pushing to `screens/*` runs Violet in a simulator, signs and installs test apps with a throwaway certificate, checks the on-device server and saves screenshots. Never put a certificate, password or profile in the repository.
