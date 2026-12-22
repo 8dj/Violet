@@ -238,8 +238,7 @@ enum VioletTweaks {
         let names = Set(payloads.libraries.map(\.name))
         guard names.count == payloads.libraries.count else { throw VioletError("Two tweaks have the same file name.") }
         let hook = names.first { name in hooks.contains { name.lowercased().contains($0) } }
-        // Load the hooking library before the tweaks that depend on it.
-        let ordered = payloads.libraries.filter { $0.name == hook } + payloads.libraries.filter { $0.name != hook }
+        let ordered = payloads.libraries
         for item in ordered {
             var data = item.data
             guard try !VioletMachO.cpuTypes(data).isDisjoint(with: cpus) else {
@@ -263,7 +262,10 @@ enum VioletTweaks {
             let target = folder.appendingPathComponent(item.name)
             guard !fm.fileExists(atPath: target.path) else { throw VioletError("The app already contains \(item.name).") }
             try data.write(to: target)
-            try VioletMachO.inject("@executable_path/Frameworks/" + item.name, into: &binary)
+            // Tweaks load their hooking library themselves, which saves scarce header space.
+            if item.name != hook || ordered.count == 1 {
+                try VioletMachO.inject("@executable_path/Frameworks/" + item.name, into: &binary)
+            }
         }
         for item in payloads.resources {
             let target = app.appendingPathComponent(item.path)

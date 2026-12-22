@@ -173,32 +173,7 @@ struct VioletSignerView: View {
                         Text(profile.deviceIDs.isEmpty ? (VioletSigning.supportsInstallation(profile) ? "In-house distribution" : "Store distribution") : "\(profile.deviceIDs.count) registered devices")
                         Text(profile.entitlements["get-task-allow"] as? Bool == true ? "Debugging permitted" : "Debugging unavailable")
                         SwiftUI.Button("Remove Profile", role: .destructive) {
-                            if kind == .identity {
-                var newKey: Data?, added = [Data]()
-                for url in urls {
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                    guard size > 0 && size <= 8388608 else { throw VioletError("\(url.lastPathComponent) isn’t a certificate or profile.") }
-                    let bytes = try Data(contentsOf: url)
-                    switch url.pathExtension.lowercased() {
-                    case "p12", "pfx":
-                        guard newKey == nil, bytes.first == 0x30 else { throw VioletError("Choose one valid P12 or PFX at a time.") }
-                        newKey = bytes
-                    case "mobileprovision":
-                        guard let profile = try? ALTProvisioningProfile(data: bytes) else { throw VioletError("\(url.lastPathComponent) isn’t a valid profile.") }
-                        guard profile.expirationDate > Date() else { throw VioletError("\(url.lastPathComponent) has expired.") }
-                        added.append(bytes)
-                    default: throw VioletError("Choose .p12, .pfx or .mobileprovision files.")
-                    }
-                }
-                let target = newKey ?? key
-                let kept = target == key ? profiles.filter { !added.contains($0) } : []
-                draft(target, added + kept)
-                if target == nil { return "Now import the P12 for this profile." }
-                return profiles.isEmpty ? "Now import the profile that came with this P12." : "Enter the P12 password, then tap Verify & Set Active."
-            }
-            var list = profiles
+                            var list = profiles
                             list.remove(at: index)
                             draft(key, list)
                         }.buttonStyle(.borderless)
@@ -419,6 +394,31 @@ struct VioletSignerView: View {
                 try await Task.detached { try VioletBackup.restore(url, password: secret) }.value
                 try reload()
                 return "Select a restored certificate and verify it."
+            }
+            if kind == .identity {
+                var newKey: Data?, added = [Data]()
+                for url in urls {
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard size > 0 && size <= 8388608 else { throw VioletError("\(url.lastPathComponent) isn’t a certificate or profile.") }
+                    let bytes = try Data(contentsOf: url)
+                    switch url.pathExtension.lowercased() {
+                    case "p12", "pfx":
+                        guard newKey == nil, bytes.first == 0x30 else { throw VioletError("Choose one valid P12 or PFX at a time.") }
+                        newKey = bytes
+                    case "mobileprovision":
+                        guard let profile = try? ALTProvisioningProfile(data: bytes) else { throw VioletError("\(url.lastPathComponent) isn’t a valid profile.") }
+                        guard profile.expirationDate > Date() else { throw VioletError("\(url.lastPathComponent) has expired.") }
+                        added.append(bytes)
+                    default: throw VioletError("Choose .p12, .pfx or .mobileprovision files.")
+                    }
+                }
+                let target = newKey ?? key
+                let kept = target == key ? profiles.filter { !added.contains($0) } : []
+                draft(target, added + kept)
+                if target == nil { return "Now import the P12 for this profile." }
+                return profiles.isEmpty ? "Now import the profile that came with this P12." : "Enter the P12 password, then tap Verify & Set Active."
             }
             var list = profiles
             for url in urls {

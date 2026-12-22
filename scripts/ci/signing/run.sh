@@ -36,7 +36,8 @@ echo '#include <stdio.h>
 int hook(void); __attribute__((constructor)) static void go(void){ if(hook()) puts("tweak loaded"); }' > tweak.c
 echo '#include <stdio.h>
 __attribute__((constructor)) static void go(void){ puts("deb tweak loaded"); }' > packed.c
-clang app.c -o Payload/App.app/App
+# Real apps are page-aligned and normally have spare header space. This tiny one needs it added.
+clang app.c -Wl,-headerpad,0x400 -o Payload/App.app/App
 for x in Share Stray; do cp Payload/App.app/App "Payload/App.app/PlugIns/$x.appex/$x"; done
 cp Payload/App.app/App Payload/App.app/Watch/W.app/W
 clang -dynamiclib hook.c -install_name /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate -o ellekit.dylib
