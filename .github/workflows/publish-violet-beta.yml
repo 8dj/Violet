@@ -91,7 +91,7 @@ jobs:
           Automated tests signed a test app, checked it with Apple's codesign, loaded tweaks and served the IPA locally. Installation, Face ID and the new screens still need testing on a physical iPhone.
           NOTES
           gh release create violet-v0.7.0-beta.9 Violet-Beta-9-NoWidget.ipa Violet-Beta-9.ipa \
-            --target 678bfed72eb01009e12b6e308bfdc2a04973e6cb --prerelease --title 'Violet 0.7.0 Beta 9' --notes-file notes.md
+            --target 63c28050298a3f42be1cbf8304b8f6886dc888fb --prerelease --title 'Violet 0.7.0 Beta 9' --notes-file notes.md
       - name: Verify published downloads
         env:
           GH_TOKEN: ${{ github.token }}
