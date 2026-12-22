@@ -3172,6 +3172,7 @@ extension MyAppsViewController {
 extension MyAppsViewController {
     fileprivate func setUpViolet() {
         NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.updateCertificateDot), name: .violetIdentityChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(MyAppsViewController.installEnded), name: .violetInstallEnded, object: nil)
         
         // Tapping + opens Files. Holding it shows the other ways to add an app.
         self.navigationItem.leftBarButtonItem?.menu = UIMenu(children: [
@@ -3182,6 +3183,15 @@ extension MyAppsViewController {
         ])
         self.navigationItem.leftBarButtonItem?.accessibilityLabel = NSLocalizedString("Add App", comment: "")
         self.updateCertificateDot()
+    }
+    
+    /// New rows appear while their install is still finishing, so clear their spinners afterwards.
+    @objc fileprivate func installEnded() {
+        DispatchQueue.main.async {
+            guard self.viewIfLoaded?.window != nil else { return }
+            self.reconfigureVisibleCells()
+            self.update()
+        }
     }
     
     @objc fileprivate func updateCertificateDot() {

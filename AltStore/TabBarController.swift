@@ -144,6 +144,7 @@ final class TabBarController: UITabBarController
         
         _viewDidAppear = true
         #if os(iOS)
+        self.settleTabTitles()
         addIdentityFiles()
         #if targetEnvironment(simulator)
         VioletSimulator.run(self)
@@ -220,6 +221,25 @@ private extension TabBarController
     }
 
     #if os(iOS)
+    /// iOS 26 measures the tab titles during the launch fade and can leave them cut off. Setting them again measures them properly.
+    func settleTabTitles() {
+        guard #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .phone else { return }
+        for delay in [0.05, 0.6] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                UIView.performWithoutAnimation {
+                    for item in self.tabBar.items ?? [] {
+                        let title = item.title
+                        item.title = nil
+                        item.title = title
+                    }
+                    self.tabBar.setNeedsLayout()
+                    self.tabBar.layoutIfNeeded()
+                }
+            }
+        }
+    }
+    
     /// SideStore's settings depend on Apple IDs and pairing files. Violet's own screen replaces them.
     func installVioletSettings() {
         guard var controllers = self.viewControllers, controllers.indices.contains(Tab.settings.rawValue) else { return }

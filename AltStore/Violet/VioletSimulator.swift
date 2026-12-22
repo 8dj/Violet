@@ -41,6 +41,7 @@ enum VioletSimulator {
                         note("source: \(source.name) \(source.identifier) error=\(source.error?.localizedDescription ?? "none") apps=\(source.apps.map { "\($0.name) \($0.latestSupportedVersion?.version ?? "-") installed=\($0.installedApp?.version ?? "-") update=\($0.installedApp?.hasUpdate ?? false)" })")
                     }
                 }
+                if defaults.bool(forKey: "violetStore") { try await store(note) }
                 if defaults.bool(forKey: "violetServe") {
                     let chain = try VioletTrust.chain()
                     let file = folder.appendingPathComponent("A.ipa")
@@ -59,6 +60,27 @@ enum VioletSimulator {
             } catch { note("FAILED: \(error)") }
             show(defaults.string(forKey: "violetScreen") ?? "", tabs)
             note("done")
+        }
+    }
+
+    /// Adds every recommended source, then downloads, signs and installs its smallest app.
+    private static func store(_ note: @escaping (String) -> Void) async throws {
+        for _ in 0..<20 where UserDefaults.standard.recommendedSources?.isEmpty != false { try await Task.sleep(nanoseconds: 1_000_000_000) }
+        for known in UserDefaults.standard.recommendedSources ?? [] {
+            guard let url = known.sourceURL else { continue }
+            do {
+                let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+                let source = try await AppManager.shared.fetchSource(sourceURL: url, managedObjectContext: context)
+                let id = try await context.perform { let id = source.identifier; try context.save(); return id }
+                let view = DatabaseManager.shared.viewContext
+                guard let saved = Source.first(satisfying: NSPredicate(format: "%K == %@", #keyPath(Source.identifier), id), in: view) else { note("FAILED: \(id) wasn't saved"); continue }
+                note("source: \(saved.name) apps=\(saved.apps.count)")
+                let ready = saved.apps.filter { $0.latestSupportedVersion != nil }.sorted { ($0.latestSupportedVersion?.size ?? 0) < ($1.latestSupportedVersion?.size ?? 0) }
+                guard let app = ready.first(where: { ($0.latestSupportedVersion?.size ?? 0) > 100_000 }) ?? ready.first else { note("FAILED: \(saved.name) has no app for this iOS version"); continue }
+                await install(.install(app), "\(app.name) \(app.latestSupportedVersion?.version ?? "") from \(saved.name)", note)
+                view.refreshAllObjects()
+                note("\(app.name): installed=\(app.installedApp?.version ?? "no") update=\(app.installedApp?.hasUpdate ?? false)")
+            } catch { note("FAILED: \(url.absoluteString): \(error.localizedDescription)") }
         }
     }
 
@@ -84,6 +106,14 @@ enum VioletSimulator {
         case "icons": navigation?.pushViewController(VioletSettings.page("App Icon", VioletIconsView()), animated: false)
         case "log": navigation?.pushViewController(VioletErrorLog.controller(), animated: false)
         case "setup": Task { _ = await VioletInstallSetup.present() }
+        case "recommended": (navigation?.viewControllers.first as? SourcesViewController)?.performSegue(withIdentifier: "addSource", sender: nil)
+        case "bottom":
+            func scroll(in view: UIView?) -> UIScrollView? { (view as? UIScrollView) ?? view?.subviews.lazy.compactMap { scroll(in: $0) }.first }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard let list = scroll(in: navigation?.topViewController?.view) else { return }
+                list.setContentOffset(CGPoint(x: 0, y: list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom), animated: false)
+            }
+        case "credits": navigation?.pushViewController(VioletSettings.page("Acknowledgements", VioletCreditsView()), animated: false)
         case "options":
             Task {
                 var options = VioletOptions()

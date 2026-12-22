@@ -215,6 +215,8 @@ enum VioletCredentials {
 
 extension Notification.Name {
     static let violetIdentityChanged = Notification.Name("violet.identity.changed")
+    /// Posted once an install, update or re-sign is over, whatever the outcome.
+    static let violetInstallEnded = Notification.Name("violet.install.ended")
     static let violetFiles = Notification.Name("violet.files")
 }
 
@@ -271,7 +273,9 @@ struct VioletCertificatesView: View {
 
     private func card(_ item: VioletIdentity, active: Bool) -> some View {
         let profiles = item.profiles.compactMap { try? ALTProvisioningProfile(data: $0) }
-        let days = Calendar.current.dateComponents([.day], from: Date(), to: item.usableUntil).day ?? 0
+        // Rounded the same way as the buttons in My Apps.
+        let days = Int((item.usableUntil.timeIntervalSinceNow / 86400).rounded())
+        let covers = profiles.map { $0.bundleIdentifier == "*" ? "Works with any app" : $0.bundleIdentifier.hasSuffix(".*") ? "Works with \($0.bundleIdentifier.dropLast(2)) apps" : $0.bundleIdentifier }
         let devices = profiles.map(\.deviceIDs.count).max() ?? 0
         let kind = profiles.first.map { VioletSigning.supportsInstallation($0) ? (devices == 0 ? "Enterprise" : "\(devices) device\(devices == 1 ? "" : "s")") : "App Store only" } ?? "No profile"
         return HStack(spacing: 14) {
@@ -284,7 +288,7 @@ struct VioletCertificatesView: View {
                     else { VioletChip(text: "\(days) day\(days == 1 ? "" : "s") left", color: days < 14 ? .orange : .green) }
                     VioletChip(text: kind, color: .secondary)
                 }
-                Text(profiles.map(\.bundleIdentifier).joined(separator: ", ")).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                Text(covers.joined(separator: ", ")).font(.caption).foregroundColor(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
         }.padding(.vertical, 4).contentShape(Rectangle()).accessibilityElement(children: .combine)

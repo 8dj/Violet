@@ -264,6 +264,7 @@ extension AppManager {
             group.progress.cancellationHandler = nil
             group.set(result, forAppWithBundleIdentifier: operation.bundleIdentifier)
             completion(result)
+            NotificationCenter.default.post(name: .violetInstallEnded, object: nil)
         }
         return group
     }
@@ -300,6 +301,7 @@ extension AppManager {
                 group.set(result, forAppWithBundleIdentifier: app.bundleIdentifier)
             }
             group.completionHandler?(group.results)
+            NotificationCenter.default.post(name: .violetInstallEnded, object: nil)
         }
         return group
     }

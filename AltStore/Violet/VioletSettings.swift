@@ -43,14 +43,14 @@ struct VioletSettings: View {
                 row("Install Method", "arrow.down.app", method == "web" ? "Website" : method == "device" ? "On Device" : "Not set up") {
                     VioletSettings.page("Install Method", VioletMethodView())
                 }
-                Toggle(isOn: $askOptions) { Label("Show Options Before Installing", systemImage: "slider.horizontal.3") }
+                Toggle(isOn: $askOptions) { Label("Show Options First", systemImage: "slider.horizontal.3") }
             }
 
             Section("Appearance") {
                 Picker(selection: $theme) {
                     ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
                 } label: { Label("Theme", systemImage: "circle.lefthalf.filled") }.pickerStyle(.menu)
-                row("App Icon", "app", "") { VioletSettings.page("App Icon", VioletIconsView()) }
+                row("App Icon", "square.grid.2x2", "") { VioletSettings.page("App Icon", VioletIconsView()) }
             }
 
             Section {
@@ -308,14 +308,6 @@ struct VioletErrorLog: View {
             try? context.save()
         }
         entries = []
-    }
-}
-
-struct VioletCreditsView: View {
-    private let text = Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-    var body: some View {
-        ScrollView { Text(text).font(.footnote).textSelection(.enabled).frame(maxWidth: 680, alignment: .leading).padding(20).frame(maxWidth: .infinity) }
-            .background(Color(UIColor.altBackground).ignoresSafeArea())
     }
 }
 #endif

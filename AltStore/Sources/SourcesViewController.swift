@@ -264,7 +264,8 @@ private extension SourcesViewController
             cell.bannerView.iconImageView.image = nil
             cell.bannerView.iconImageView.isIndicatingActivity = true
             
-            let numberOfApps = source.apps.filter { StoreApp.visibleAppsPredicate.evaluate(with: $0) }.count
+            // Violet hides itself in most lists, but its own source shouldn't look empty.
+            let numberOfApps = source.identifier == Source.altStoreIdentifier ? source.apps.count : source.apps.filter { StoreApp.visibleAppsPredicate.evaluate(with: $0) }.count
             
             UIView.performWithoutAnimation {
                 cell.bannerView.button.style = .custom

@@ -65,7 +65,6 @@ if code:
     sys.exit(1)
 app = work / "DD/Build/Products/Debug-iphonesimulator/SideStore.app"
 bundle = plistlib.loads((app / "Info.plist").read_bytes())["CFBundleIdentifier"]
-expect((app / "Acknowledgements.txt").exists(), "acknowledgements are in the app")
 
 # A throwaway certificate, profile and three small apps.
 lab = work / "lab"
@@ -104,12 +103,12 @@ out = root / "screens"
 out.mkdir(exist_ok=True)
 
 
-def launch(*args, wait=8):
+def launch(*args, wait=8, limit=90):
     run("xcrun", "simctl", "terminate", udid, bundle, check=False)
     (test / "result.txt").unlink(missing_ok=True)
     run("xcrun", "simctl", "launch", udid, bundle, "-violetFakeInstall", "YES", *args)
     text = ""
-    for _ in range(90):
+    for _ in range(limit):
         time.sleep(1)
         text = (test / "result.txt").read_text() if (test / "result.txt").exists() else ""
         if text.endswith("done"):
@@ -148,10 +147,23 @@ shoot("01-empty")
 text = launch("-violetSeed", "YES")
 shoot("02-apps")
 expect(text.count("ok: ") == 4 and "FAILED" not in text, "three apps signed, installed and refreshed through Violet's own code")
-expect("com.example.notes True" in text, "Violet keeps its copy of each app")
+expect("com.example.notes true" in text, "Violet keeps its copy of each app")
 text = launch("-violetSource", "YES", "-violetTab", "1")
 shoot("03-sources")
 expect("source: Violet" in text and "error=none" in text, "Violet's own source loads")
+
+launch("-violetScreen", "setup", wait=3)
+shoot("06-setup")
+launch("-violetTab", "1", "-violetScreen", "recommended", wait=14)
+shoot("18-recommended")
+text = launch("-violetStore", "YES", wait=3, limit=420)
+shoot("19-store-apps")
+failures = [line for line in text.splitlines() if line.startswith("FAILED")]
+print("::warning::" + " | ".join(failures) if failures else "every recommended source works")
+expect(text.count("ok: ") >= 4, "apps from real sources download, sign and install")
+expect("update=true" not in text, "a freshly installed app doesn't ask for an update")
+launch("-violetTab", "1", wait=3)
+shoot("20-sources-full")
 
 text = launch("-violetServe", "YES", "-violetTab", "3", "-violetScreen", "method")
 shoot("04-method")
@@ -175,9 +187,9 @@ if "manifest" in urls:
     text = launch("-violetServe", "YES", "-violetTab", "3", "-violetScreen", "method")
     expect("trusted: true" in text, "Violet notices once the profile is trusted")
     shoot("05-method-ready")
-for name, args in [("06-setup", ["-violetScreen", "setup"]), ("07-options", ["-violetScreen", "options"]), ("08-error", ["-violetScreen", "error"]),
+for name, args in [("07-options", ["-violetScreen", "options"]), ("08-error", ["-violetScreen", "error"]),
                    ("09-browse", ["-violetTab", "2"]), ("10-detail", ["-violetTab", "2", "-violetScreen", "detail"]), ("11-settings", ["-violetTab", "3"]),
-                   ("12-certificates", ["-violetTab", "3", "-violetScreen", "certificates"]), ("13-icons", ["-violetTab", "3", "-violetScreen", "icons"])]:
+                   ("12-certificates", ["-violetTab", "3", "-violetScreen", "certificates"]), ("13-icons", ["-violetTab", "3", "-violetScreen", "icons"]), ("21-settings-bottom", ["-violetTab", "3", "-violetScreen", "bottom"]), ("22-credits", ["-violetTab", "3", "-violetScreen", "credits"]), ("23-log", ["-violetTab", "3", "-violetScreen", "log"])]:
     launch(*args, wait=3)
     shoot(name)
 run("xcrun", "simctl", "ui", udid, "appearance", "light")
