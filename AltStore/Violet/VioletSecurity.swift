@@ -33,14 +33,14 @@ enum VioletSeal {
     static func isClosed(_ data: Data) -> Bool { data.starts(with: mark) }
 
     static func close(_ data: Data) throws -> Data {
-        guard let key = try key(create: true), let box = try AES.GCM.seal(data, using: key).combined else { throw VioletError("Couldn’t protect your certificate.") }
+        guard let key = try Self.key(create: true), let box = try AES.GCM.seal(data, using: key).combined else { throw VioletError("Couldn’t protect your certificate.") }
         return mark + box
     }
 
     /// Returns nil when the key is gone, which means Violet was deleted and installed again.
     static func open(_ data: Data) throws -> Data? {
         guard isClosed(data) else { return data }
-        guard let key = try key(create: false), let box = try? AES.GCM.SealedBox(combined: Data(data.dropFirst(mark.count))) else { return nil }
+        guard let key = try Self.key(create: false), let box = try? AES.GCM.SealedBox(combined: Data(data.dropFirst(mark.count))) else { return nil }
         return try? AES.GCM.open(box, using: key)
     }
 
