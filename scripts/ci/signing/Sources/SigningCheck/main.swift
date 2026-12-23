@@ -60,11 +60,11 @@ let result2 = try await VioletSigning.sign(ipa: file("App.ipa"), p12: p12, passw
     try FileManager.default.createDirectory(at: loose.deletingLastPathComponent(), withIntermediateDirectories: true)
     try FileManager.default.moveItem(at: signed, to: loose)
 }
-let other = ALTApplication(fileURL: loose)!
-check(result2.bundle == "com.example.app" && other.bundleIdentifier == "com.example.app", "one-app profile keeps the app's own ID")
-check(other.entitlements["application-identifier"] as? String == "TESTTEAM01.com.reseller.only", "one-app profile's identifier is what gets signed")
-check(other.entitlements["keychain-access-groups"] as? [String] == ["TESTTEAM01.com.example.app"], "each app gets its own keychain group")
-check(other.appExtensions.isEmpty, "extensions the one-app profile can't cover are left out")
+let lone = ALTApplication(fileURL: loose)!
+check(result2.bundle == "com.example.app" && lone.bundleIdentifier == "com.example.app", "one-app profile keeps the app's own ID")
+check(lone.entitlements["application-identifier"] as? String == "TESTTEAM01.com.reseller.only", "one-app profile's identifier is what gets signed")
+check(lone.entitlements["keychain-access-groups"] as? [String] == ["TESTTEAM01.com.example.app"], "each app gets its own keychain group")
+check(lone.appExtensions.isEmpty, "extensions the one-app profile can't cover are left out")
 
 await fails("wrong password") { _ = try await VioletSigning.sign(ipa: file("App.ipa"), p12: p12, password: "no", profiles: [good], options: options) }
 await fails("only an expired profile") { _ = try await VioletSigning.sign(ipa: file("App.ipa"), p12: p12, password: "test", profiles: [old], options: options) }
