@@ -21,6 +21,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "0.8.1",
+          "date": "2026-12-23T20:26:12Z",
+          "localizedDescription": "Beta 11\n\n• Certificates made for one app can now install other apps.\n• The install setup shows which step you're on and the last switch to turn on.\n• Your saved certificate and password are locked so other apps can't read them.\n• Clearer messages when a profile has expired or iOS won't replace an app.",
+          "downloadURL": "https://github.com/8dj/Violet/releases/download/violet-v0.8.1-beta.11/Violet-Beta-11-NoWidget.ipa",
+          "size": 15008442,
+          "sha256": "1d253b1b0abfa6c068e6a47bcb67e77d3f8c310db2480d41f4e13d25cdfc2ac5",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.8.0",
           "date": "2026-12-22T20:16:28Z",
           "localizedDescription": "Beta 10\n\n• My Apps is SideStore's screen again. Tap + to sign and install.\n• Violet can host installs itself, with a one-time profile.\n• New Settings, with certificates inside.\n• Violet has its own source.\n• Installing from sources is one tap, and sources load more reliably.",
