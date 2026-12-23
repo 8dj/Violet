@@ -88,6 +88,9 @@ box = Path(run("xcrun", "simctl", "get_app_container", udid, bundle, "data").str
 test = box / "Documents/VioletTest"
 test.mkdir(parents=True, exist_ok=True)
 (test / "good.mobileprovision").write_bytes(b"\x30\x80" + plistlib.dumps(profile) + b"\x00")
+# The kind resellers sell: made for one app, and Violet itself already uses that app's ID.
+single = {**profile, "Entitlements": {**profile["Entitlements"], "application-identifier": "TESTTEAM01." + bundle}}
+(test / "single.mobileprovision").write_bytes(b"\x30\x80" + plistlib.dumps(single) + b"\x00")
 shutil.copy("test.p12", test)
 icons = root / "AltStore/Resources/Icons.xcassets/Modern"
 for file, name, ident, version, icon in [("A", "Notes Plus", "com.example.notes", "2.4.1", "Sky"), ("B", "Pixel Player", "com.example.player", "1.9", "Starburst"),
@@ -162,6 +165,15 @@ text = launch("-violetSeed", "YES")
 shoot("02-apps")
 expect(text.count("ok: ") == 5 and "FAILED" not in text, "Violet and three apps signed, installed and refreshed through Violet's own code")
 expect("com.example.notes true" in text, "Violet keeps its copy of each app")
+text = launch("-violetVault", "YES", wait=2)
+expect(text.count(": true") == 5 and "FAILED" not in text, "certificates move over from Beta 10, stay locked and survive a cleared Keychain")
+text = launch("-violetSeed", "YES", "-violetOneApp", "YES", wait=3)
+shoot("24-one-app-profile")
+expect(text.count("ok: ") == 5 and "FAILED" not in text and "com.example.player true" in text, "a one-app profile installs Violet and other apps under their own IDs")
+launch("-violetTab", "3", "-violetScreen", "certificates", wait=3)
+shoot("25-one-app-certificate")
+launch("-violetScreen", "setup", "-violetStageTrust", "YES", wait=4)
+shoot("26-setup-last-step")
 text = launch("-violetSource", "YES", "-violetTab", "1")
 shoot("03-sources")
 expect("source: Violet" in text and "error=none" in text, "Violet's own source loads")
@@ -183,6 +195,7 @@ text = launch("-violetServe", "YES", "-violetTab", "3", "-violetScreen", "method
 shoot("04-method")
 urls = dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
 expect(urls.get("trusted") == "false", "a new certificate isn't trusted yet")
+expect(urls.get("installed") == "false", "a profile that isn't installed isn't mistaken for one that is")
 expect(urls.get("valid with its own root") == "true", "the certificate chain is valid")
 if "manifest" in urls:
     subprocess.run(["openssl", "x509", "-inform", "der", "-in", test / "root.cer", "-out", "root.pem"], check=True)
@@ -199,6 +212,7 @@ if "manifest" in urls:
     expect(b"application/x-apple-aspen-config" in got and b"com.apple.security.root" in got, "profile download works")
     run("xcrun", "simctl", "keychain", udid, "add-root-cert", test / "root.cer")
     text = launch("-violetServe", "YES", "-violetTab", "3", "-violetScreen", "method")
+    expect("installed: true" in text, "Violet can tell the profile is installed")
     expect("trusted: true" in text, "Violet notices once the profile is trusted")
     shoot("05-method-ready")
 for name, args in [("07-options", ["-violetScreen", "options"]), ("08-error", ["-violetScreen", "error"]),

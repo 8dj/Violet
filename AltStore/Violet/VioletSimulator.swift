@@ -18,7 +18,7 @@ enum VioletSimulator {
             do {
                 if defaults.bool(forKey: "violetSeed") {
                     let key = try Data(contentsOf: folder.appendingPathComponent("test.p12"))
-                    let profile = try Data(contentsOf: folder.appendingPathComponent("good.mobileprovision"))
+                    let profile = try Data(contentsOf: folder.appendingPathComponent(defaults.bool(forKey: "violetOneApp") ? "single.mobileprovision" : "good.mobileprovision"))
                     _ = try VioletIdentity.save(key: key, password: "test", profiles: [profile])
                     try VioletSecret.remember("test", for: key)
                     NotificationCenter.default.post(name: .violetIdentityChanged, object: nil)
@@ -35,6 +35,7 @@ enum VioletSimulator {
                     if let violet = InstalledApp.fetchAltStore(in: DatabaseManager.shared.viewContext) { await install(.refresh(violet), "Violet signs itself", note) }
                     note("installed: \(InstalledApp.all(in: DatabaseManager.shared.viewContext).map { "\($0.name) \($0.version) \($0.resignedBundleIdentifier) \(FileManager.default.fileExists(atPath: $0.fileURL.path))" }.sorted())")
                 }
+                if defaults.bool(forKey: "violetVault") { try await vault(note) }
                 if defaults.bool(forKey: "violetSource") {
                     for _ in 0..<30 where StoreApp.all(in: DatabaseManager.shared.viewContext).isEmpty { try await Task.sleep(nanoseconds: 1_000_000_000) }
                     try await Task.sleep(nanoseconds: 6_000_000_000)
@@ -53,6 +54,7 @@ enum VioletSimulator {
                     server = next
                     try (SecCertificateCopyData(chain.root) as Data).write(to: folder.appendingPathComponent("root.cer"))
                     note("trusted: \(VioletTrust.isReady)")
+                    note("installed: \(VioletTrust.isInstalled)")
                     note("valid with its own root: \(VioletTrust.isTrusted(chain, anchor: true))")
                     note("manifest: \(next.localManifest?.absoluteString ?? "")")
                     note("package: \(next.package.absoluteString)")
@@ -62,6 +64,31 @@ enum VioletSimulator {
             show(defaults.string(forKey: "violetScreen") ?? "", tabs)
             note("done")
         }
+    }
+
+    /// Beta 10 kept the certificate unlocked in the Keychain. Check that it moves over, and survives another app clearing the Keychain.
+    private static func vault(_ note: (String) -> Void) async throws {
+        guard let saved = try VioletIdentity.load().saved else { note("FAILED: nothing saved"); return }
+        let service = "com.8dj.Violet.local-signing", secret = "com.8dj.Violet.signing-password"
+        func raw(_ name: String) -> Data? {
+            var result: CFTypeRef?
+            SecItemCopyMatching([kSecClass: kSecClassGenericPassword, kSecAttrService: name, kSecReturnData: true] as CFDictionary, &result)
+            return result as? Data
+        }
+        func put(_ name: String, _ data: Data) { SecItemUpdate([kSecClass: kSecClassGenericPassword, kSecAttrService: name] as CFDictionary, [kSecValueData: data] as CFDictionary) }
+        put(service, try PropertyListEncoder().encode(VioletIdentity.Vault(saved: saved)))
+        put(secret, Data("test".utf8))
+        guard raw(secret) == Data("test".utf8) else { note("FAILED: couldn't imitate Beta 10"); return }
+        let moved = try VioletIdentity.load().saved == saved
+        let password = try await VioletSecret.read(saved.key)
+        note("moved from Beta 10: \(moved && password == "test")")
+        note("locked in the Keychain: \(raw(service).map(VioletSeal.isClosed) == true && raw(secret).map(VioletSeal.isClosed) == true)")
+        SecItemDelete([kSecClass: kSecClassGenericPassword] as CFDictionary)
+        note("survives a cleared Keychain: \(try VioletIdentity.load().saved == saved)")
+        note("password must be typed again: \(!VioletSecret.exists(saved.key))")
+        try VioletSecret.remember("test", for: saved.key)
+        try VioletIdentity.forget()
+        note("delete really deletes: \(try VioletIdentity.load().saved == nil)")
     }
 
     /// Adds every recommended source, then downloads, signs and installs its smallest app.

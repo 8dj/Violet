@@ -268,13 +268,32 @@ enum VioletSigning {
         }
         var selected = [ALTProvisioningProfile]()
         for bundle in [app] + Array(app.appExtensions) {
-            guard var profile = available.filter({ VioletPolicy.matches($0.bundleIdentifier, bundle.bundleIdentifier) }).max(by: {
+            let exact = available.filter({ VioletPolicy.matches($0.bundleIdentifier, bundle.bundleIdentifier) }).max(by: {
                 let a = $0.bundleIdentifier == bundle.bundleIdentifier
                 let b = $1.bundleIdentifier == bundle.bundleIdentifier
                 return a == b ? $0.expirationDate < $1.expirationDate : b
-            }) else {
+            })
+            // iOS checks the application-identifier in the signature against the profile. It doesn't compare the app's own bundle ID.
+            // So a profile made for one app can sign others, as long as they carry that profile's identifier.
+            let shared = bundle.bundleIdentifier == app.bundleIdentifier ? available.filter { !$0.bundleIdentifier.contains("*") }.max(by: {
+                // Prefer one that Violet isn't using itself.
+                let a = $0.bundleIdentifier != Bundle.main.bundleIdentifier
+                let b = $1.bundleIdentifier != Bundle.main.bundleIdentifier
+                return a == b ? $0.expirationDate < $1.expirationDate : b
+            }) : nil
+            if exact == nil, let shared { notes.append("Signed with a profile made for \(shared.bundleIdentifier)") }
+            guard var profile = exact ?? shared else {
                 throw VioletError("Your profile doesn’t cover \(bundle.bundleIdentifier). Use the profile’s bundle ID or import a matching profile.")
             }
+            #if os(iOS)
+            // iOS only updates an app that keeps its application-identifier. Another signer may have given Violet a different one.
+            if oldID == violetID, bundle.bundleIdentifier == Bundle.main.bundleIdentifier,
+               let current = ALTApplication(fileURL: Bundle.main.bundleURL)?.entitlements["application-identifier"] as? String,
+               let allowed = profile.entitlements["application-identifier"] as? String,
+               current == allowed || (allowed.hasSuffix("*") && current.hasPrefix(String(allowed.dropLast()))) {
+                profile.identifier = current
+            }
+            #endif
             profile.bundleIdentifier = bundle.bundleIdentifier
             selected.append(profile)
         }

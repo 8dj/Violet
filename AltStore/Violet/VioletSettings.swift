@@ -111,7 +111,7 @@ struct VioletSettings: View {
         Task { @MainActor in
             // Save the password again, now with or without the Face ID step. Turning it off asks for Face ID one last time.
             guard let saved = try? VioletIdentity.load().saved, VioletSecret.exists(saved.key) else { return }
-            do { try VioletSecret.remember(try await VioletSecret.read(saved.key), for: saved.key) }
+            do { if let value = try await VioletSecret.read(saved.key) { try VioletSecret.remember(value, for: saved.key) } }
             catch { askFace = before; if !(error is CancellationError) { failure = error.localizedDescription } }
         }
     }

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// One source for Violet's colors and appearance.
 enum VioletBrand {
-    static let label = "Beta 10"
+    static let label = "Beta 11"
 
     /// The icon's violet, lightened in dark mode so text stays readable. Defined once, in the Primary colour asset.
     static let violet = UIColor.defaultAltPrimary

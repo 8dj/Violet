@@ -136,8 +136,7 @@ enum VioletCredentials {
 
     static func password(for identity: VioletIdentity) async throws -> String {
         if VioletSecret.exists(identity.key) {
-            let value = try await VioletSecret.read(identity.key)
-            if (try? ALTCertificate(p12Data: identity.key, password: value)) != nil {
+            if let value = try await VioletSecret.read(identity.key), (try? ALTCertificate(p12Data: identity.key, password: value)) != nil {
                 try? VioletSecret.remember(value, for: identity.key)
                 return value
             }
@@ -229,7 +228,11 @@ struct VioletCertificatesView: View {
 
     var body: some View {
         VioletPage {
-            if let saved = vault.saved { Section("In use") { card(saved, active: true) } }
+            if let saved = vault.saved {
+                Section { card(saved, active: true) } header: { Text("In use") } footer: {
+                    if isForOneApp(saved) { Text("This profile was made for one app. It installs others too, but notifications, Health and opening files from other apps may not work in them.") }
+                }
+            }
             if let others = vault.others, !others.isEmpty {
                 Section("Others") {
                     ForEach(others, id: \.key) { item in
@@ -271,11 +274,15 @@ struct VioletCertificatesView: View {
         } message: { Text("Apps you already installed keep working. You’ll need the files again to sign with it.") }
     }
 
+    private func isForOneApp(_ item: VioletIdentity) -> Bool {
+        !item.profiles.compactMap { try? ALTProvisioningProfile(data: $0) }.contains { $0.bundleIdentifier.contains("*") }
+    }
+
     private func card(_ item: VioletIdentity, active: Bool) -> some View {
         let profiles = item.profiles.compactMap { try? ALTProvisioningProfile(data: $0) }
         // Rounded the same way as the buttons in My Apps.
         let days = Int((item.usableUntil.timeIntervalSinceNow / 86400).rounded())
-        let covers = profiles.map { $0.bundleIdentifier == "*" ? "Works with any app" : $0.bundleIdentifier.hasSuffix(".*") ? "Works with \($0.bundleIdentifier.dropLast(2)) apps" : $0.bundleIdentifier }
+        let covers = profiles.map { $0.bundleIdentifier == "*" ? "Works with any app" : $0.bundleIdentifier.hasSuffix(".*") ? "Works with \($0.bundleIdentifier.dropLast(2)) apps" : "Made for \($0.bundleIdentifier)" }
         let devices = profiles.map(\.deviceIDs.count).max() ?? 0
         let kind = profiles.first.map { VioletSigning.supportsInstallation($0) ? (devices == 0 ? "Enterprise" : "\(devices) device\(devices == 1 ? "" : "s")") : "App Store only" } ?? "No profile"
         return HStack(spacing: 14) {

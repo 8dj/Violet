@@ -13,12 +13,12 @@ openssl x509 -in cert.pem -outform der -out cert.der
 python3 - <<'P'
 import plistlib,datetime as d,uuid
 now=d.datetime.now(d.timezone.utc).replace(tzinfo=None,microsecond=0)
-def profile(name,start,end):
+def profile(name,start,end,app="com.example.*"):
     p={"Name":name,"UUID":str(uuid.uuid4()).upper(),"TeamIdentifier":["TESTTEAM01"],"TeamName":"Violet Test","CreationDate":now+d.timedelta(days=start),
        "ExpirationDate":now+d.timedelta(days=end),"ProvisionedDevices":["TEST"],"DeveloperCertificates":[open("cert.der","rb").read()],
-       "Entitlements":{"application-identifier":"TESTTEAM01.com.example.*","com.apple.developer.team-identifier":"TESTTEAM01","get-task-allow":False,"keychain-access-groups":["TESTTEAM01.*"]}}
+       "Entitlements":{"application-identifier":"TESTTEAM01."+app,"com.apple.developer.team-identifier":"TESTTEAM01","get-task-allow":False,"keychain-access-groups":["TESTTEAM01.*"]}}
     open(name+".mobileprovision","wb").write(b"\x30\x80"+plistlib.dumps(p)+b"\x00")
-profile("good",-1,30); profile("old",-60,-1)
+profile("good",-1,30); profile("old",-60,-1); profile("single",-1,30,"com.reseller.only")
 def info(path,id,exe,**k):
     plistlib.dump({"CFBundleIdentifier":id,"CFBundleExecutable":exe,"CFBundleName":exe,"CFBundleShortVersionString":"1.0","CFBundleVersion":"1","MinimumOSVersion":"17.0",**k},open(path,"wb"))
 import os

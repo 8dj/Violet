@@ -20,6 +20,17 @@ enum VioletTrust {
         return isTrusted(chain)
     }
 
+    /// True once the profile is installed, even while its switch in Certificate Trust Settings is still off.
+    /// iOS can only find the root by itself if the profile put it there.
+    static var isInstalled: Bool {
+        guard let chain = try? chain() else { return false }
+        var trust: SecTrust?
+        guard SecTrustCreateWithCertificates([chain.leaf] as CFArray, SecPolicyCreateBasicX509(), &trust) == errSecSuccess, let trust else { return false }
+        SecTrustSetNetworkFetchAllowed(trust, false)
+        _ = SecTrustEvaluateWithError(trust, nil)
+        return SecTrustGetCertificateCount(trust) > 1
+    }
+
     static func isTrusted(_ chain: Chain, anchor: Bool = false) -> Bool {
         var trust: SecTrust?
         let policy = SecPolicyCreateSSL(true, "127.0.0.1" as CFString)

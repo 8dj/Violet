@@ -76,11 +76,22 @@ struct VioletIdentity: Codable, Equatable {
         request[kSecReturnData as String] = true
         var object: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &object)
-        if status == errSecItemNotFound { return Vault() }
+        if status == errSecItemNotFound {
+            // Another app with the same profile may have cleared the shared Keychain. Violet's own copy brings it back.
+            guard let copy = VioletSeal.copy(), let data = try VioletSeal.open(copy), let vault = try? decode(data) else { return Vault() }
+            try? write(vault)
+            return vault
+        }
         guard status == errSecSuccess, let data = object as? Data else {
             throw VioletError("Unable to read the saved identity. Unlock your device and try again.")
         }
-        return try decode(data)
+        guard let open = try VioletSeal.open(data) else { return Vault() }
+        let vault = try decode(open)
+        if !VioletSeal.isClosed(data) {
+            VioletSecret.closeOld(([vault.saved].compactMap { $0 } + (vault.others ?? [])).map(\.key))
+            try? write(vault)
+        }
+        return vault
     }
 
     static func save(key: Data, password: String, profiles: [Data]) throws -> VioletIdentity {
@@ -109,8 +120,9 @@ struct VioletIdentity: Codable, Equatable {
     }
 
     static func write(_ vault: Vault) throws {
+        let closed = try VioletSeal.close(PropertyListEncoder().encode(vault))
         let attributes: [String: Any] = [
-            kSecValueData as String: try PropertyListEncoder().encode(vault),
+            kSecValueData as String: closed,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
         var result = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
@@ -121,6 +133,7 @@ struct VioletIdentity: Codable, Equatable {
         guard result == errSecSuccess else {
             throw VioletError("Keychain could not save the files (\(result)). Unlock this device and try again.")
         }
+        VioletSeal.keepCopy(closed)
         guard try load() == vault else { throw VioletError("Could not verify the saved files. Please retry.") }
     }
 
@@ -129,6 +142,7 @@ struct VioletIdentity: Codable, Equatable {
         for identity in (vault.others ?? []) + [vault.saved].compactMap({ $0 }) {
             try VioletSecret.forget(identity.key)
         }
+        VioletSeal.dropCopy()
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw VioletError("Unable to delete the saved identity.")

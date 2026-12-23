@@ -7,6 +7,48 @@ import CommonCrypto
 import UserNotifications
 import SideSign
 
+/// Locks what Violet keeps in the Keychain with a key that only Violet's own folder holds.
+/// Apps signed with the same one-app profile can reach each other's Keychain items. They can't reach this folder.
+enum VioletSeal {
+    private static let mark = Data("VIOLET1:".utf8)
+    private static var folder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("VioletSeal")
+    }
+    private static var keyFile: URL { folder.appendingPathComponent("key") }
+    /// A locked copy of the certificates (never the password), in case another app clears the shared Keychain.
+    private static var copyFile: URL { folder.appendingPathComponent("vault") }
+
+    private static func key(create: Bool) throws -> SymmetricKey? {
+        if FileManager.default.fileExists(atPath: keyFile.path) {
+            guard let data = try? Data(contentsOf: keyFile), data.count == 32 else { throw VioletError("Unlock your iPhone and try again.") }
+            return SymmetricKey(data: data)
+        }
+        guard create else { return nil }
+        let key = SymmetricKey(size: .bits256)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try key.withUnsafeBytes { Data($0) }.write(to: keyFile, options: [.atomic, .completeFileProtection])
+        return key
+    }
+
+    static func isClosed(_ data: Data) -> Bool { data.starts(with: mark) }
+
+    static func close(_ data: Data) throws -> Data {
+        guard let key = try key(create: true), let box = try AES.GCM.seal(data, using: key).combined else { throw VioletError("Couldn’t protect your certificate.") }
+        return mark + box
+    }
+
+    /// Returns nil when the key is gone, which means Violet was deleted and installed again.
+    static func open(_ data: Data) throws -> Data? {
+        guard isClosed(data) else { return data }
+        guard let key = try key(create: false), let box = try? AES.GCM.SealedBox(combined: Data(data.dropFirst(mark.count))) else { return nil }
+        return try? AES.GCM.open(box, using: key)
+    }
+
+    static func keepCopy(_ closed: Data) { try? closed.write(to: copyFile, options: [.atomic, .completeFileProtection]) }
+    static func copy() -> Data? { try? Data(contentsOf: copyFile) }
+    static func dropCopy() { try? FileManager.default.removeItem(at: copyFile) }
+}
+
 enum VioletSecret {
     // Never store the password with the exportable vault. Bind it to one P12.
     static func account(_ key: Data) -> String {
@@ -47,23 +89,37 @@ enum VioletSecret {
         } else {
             q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         }
-        q[kSecValueData as String] = Data(password.utf8)
+        q[kSecValueData as String] = try VioletSeal.close(Data(password.utf8))
         guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else {
             throw VioletError("The Keychain couldn’t save the password. Unlock your iPhone and try again.")
         }
     }
 
-    static func read(_ key: Data) async throws -> String {
+    /// Locks passwords saved by Beta 10 and earlier. Ones behind Face ID are already out of reach.
+    static func closeOld(_ keys: [Data]) {
+        for key in keys {
+            var q = query(key)
+            q[kSecReturnData as String] = true
+            q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+            var result: CFTypeRef?
+            guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data,
+                  !VioletSeal.isClosed(data), let closed = try? VioletSeal.close(data) else { continue }
+            SecItemUpdate(query(key) as CFDictionary, [kSecValueData as String: closed] as CFDictionary)
+        }
+    }
+
+    /// Returns nil when the saved password can't be used any more and has to be typed again.
+    static func read(_ key: Data) async throws -> String? {
         try await Task.detached {
             var q = query(key)
             q[kSecReturnData as String] = true
             q[kSecUseOperationPrompt as String] = "Use the saved P12 password for signing"
             var result: CFTypeRef?
             guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
-                  let bytes = result as? Data, let value = String(data: bytes, encoding: .utf8) else {
+                  let bytes = result as? Data else {
                 throw CancellationError()
             }
-            return value
+            return try VioletSeal.open(bytes).flatMap { String(data: $0, encoding: .utf8) }
         }.value
     }
 

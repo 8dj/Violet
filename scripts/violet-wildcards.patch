@@ -1,9 +1,17 @@
+diff --git a/Sources/CodeSigning/CodeSignerAPI.swift b/Sources/CodeSigning/CodeSignerAPI.swift
+index c43fd90..196c4f8 100644
 --- a/Sources/CodeSigning/CodeSignerAPI.swift
 +++ b/Sources/CodeSigning/CodeSignerAPI.swift
-@@ -95,2 +95,11 @@
+@@ -93,6 +93,19 @@ public struct AppBundleSigner: CodeSignerAPI, Sendable {
+             }
+ 
              var filteredEntitlements = matchedProfile.entitlements
++            let allowedGroups = filteredEntitlements["keychain-access-groups"] as? [String] ?? []
 +            // Keep the signed profile intact. Expand only its authorized terminal wildcard.
-+            if let pattern = filteredEntitlements["application-identifier"] as? String,
++            // Violet uses `identifier` to keep the application-identifier an installed app already has.
++            if let current = matchedProfile.identifier {
++                filteredEntitlements["application-identifier"] = current
++            } else if let pattern = filteredEntitlements["application-identifier"] as? String,
 +               pattern.hasSuffix("*"), let dot = pattern.firstIndex(of: ".") {
 +                let concrete = String(pattern[...dot]) + app.bundleIdentifier
 +                guard concrete.hasPrefix(String(pattern.dropLast())) else {
@@ -12,3 +20,21 @@
 +                filteredEntitlements["application-identifier"] = concrete
 +            }
              verboseLog("[SideSign] Original profile entitlements: \(filteredEntitlements)")
+ 
+             let applicationEntitlements = app.entitlements
+@@ -122,6 +135,15 @@ public struct AppBundleSigner: CodeSignerAPI, Sendable {
+                 }
+             }
+ 
++            // Apps signed with one shared identifier would also share their default keychain. Give each its own.
++            if filteredEntitlements["keychain-access-groups"] == nil,
++               let identifier = filteredEntitlements["application-identifier"] as? String,
++               let dot = identifier.firstIndex(of: "."),
++               String(identifier[identifier.index(after: dot)...]) != app.bundleIdentifier,
++               let open = allowedGroups.first(where: { $0.hasSuffix(".*") }) {
++                filteredEntitlements["keychain-access-groups"] = [String(open.dropLast()) + appBundle.bundleIdentifier]
++            }
++
+             verboseLog("[SideSign] Filtered entitlements for signing: \(filteredEntitlements)")
+ 
+             let plist = try PropertyListSerialization.data(

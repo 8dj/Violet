@@ -53,6 +53,19 @@ _ = try await VioletSigning.sign(ipa: app, p12: p12, password: "test", profiles:
 let second = try PropertyListSerialization.propertyList(from: Data(contentsOf: kept.appendingPathComponent("Info.plist")), format: nil) as! [String: Any]
 check((second["UTExportedTypeDeclarations"] as? [[String: Any]])?.count == 1 && second["CFBundleDisplayName"] as? String == "Renamed", "signing again keeps changes and adds nothing twice")
 
+// Resellers often sell a profile made for one app. It still has to sign every other app, under that app's own ID.
+let single = try Data(contentsOf: file("single.mobileprovision"))
+let loose = file("loose/App.app")
+let result2 = try await VioletSigning.sign(ipa: file("App.ipa"), p12: p12, password: "test", profiles: [single], options: VioletOptions()) { signed in
+    try FileManager.default.createDirectory(at: loose.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.moveItem(at: signed, to: loose)
+}
+let other = ALTApplication(fileURL: loose)!
+check(result2.bundle == "com.example.app" && other.bundleIdentifier == "com.example.app", "one-app profile keeps the app's own ID")
+check(other.entitlements["application-identifier"] as? String == "TESTTEAM01.com.reseller.only", "one-app profile's identifier is what gets signed")
+check(other.entitlements["keychain-access-groups"] as? [String] == ["TESTTEAM01.com.example.app"], "each app gets its own keychain group")
+check(other.appExtensions.isEmpty, "extensions the one-app profile can't cover are left out")
+
 await fails("wrong password") { _ = try await VioletSigning.sign(ipa: file("App.ipa"), p12: p12, password: "no", profiles: [good], options: options) }
 await fails("only an expired profile") { _ = try await VioletSigning.sign(ipa: file("App.ipa"), p12: p12, password: "test", profiles: [old], options: options) }
 var other = options

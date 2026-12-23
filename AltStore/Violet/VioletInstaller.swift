@@ -125,7 +125,7 @@ final class VioletInstaller: NSObject, SFSafariViewControllerDelegate {
             progress(0.8 + Double(step) / 45 * 0.19)
             try await Task.sleep(nanoseconds: 2_000_000_000)
         }
-        throw VioletError("iOS got the app but didn’t install it. Check that your profile includes this iPhone and that your certificate isn’t revoked.")
+        throw VioletError("iOS got the app but didn’t install it. If another copy is already on this iPhone, delete it first. Otherwise, check that your profile includes this iPhone and your certificate isn’t revoked.")
     }
 
     nonisolated func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
@@ -135,10 +135,10 @@ final class VioletInstaller: NSObject, SFSafariViewControllerDelegate {
 
 /// One-time setup, so installs never need a website.
 struct VioletInstallSetup: View {
+    private enum Stage: Int { case download, install, trust, ready }
     let finish: (VioletInstallMethod?) -> Void
     @State private var server: VioletServer?
-    @State private var ready = false
-    @State private var downloaded = false
+    @State private var stage = Stage.download
     @State private var failure: String?
     private let timer = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
 
@@ -146,37 +146,67 @@ struct VioletInstallSetup: View {
         await VioletAlert.sheet { VioletInstallSetup(finish: $0) }
     }
 
-    private func step(_ number: Int, _ title: String, _ detail: String, done: Bool) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: done ? "checkmark.circle.fill" : "\(number).circle.fill").font(.title2)
-                .foregroundColor(done ? .green : VioletBrand.tint).accessibilityHidden(true)
+    private func step(_ own: Stage, _ title: String, _ detail: String) -> some View {
+        let done = stage.rawValue > own.rawValue
+        return HStack(alignment: .top, spacing: 14) {
+            Image(systemName: done ? "checkmark.circle.fill" : "\(own.rawValue + 1).circle.fill").font(.title2)
+                .foregroundColor(done ? .green : stage == own ? VioletBrand.tint : .secondary).accessibilityLabel(done ? "Done" : "Step \(own.rawValue + 1)")
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline)
-                Text(detail).font(.subheadline).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !done { Text(detail).font(.subheadline).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
-        }
+        }.opacity(done || stage == own ? 1 : 0.55)
+    }
+
+    /// Looks like the row people need to find in Settings.
+    private var trustRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ENABLE FULL TRUST FOR ROOT CERTIFICATES").font(.caption2).foregroundColor(.secondary)
+            HStack {
+                Text("Violet (this device only)")
+                Spacer()
+                Capsule().fill(Color.green).frame(width: 48, height: 29).overlay(Circle().fill(.white).padding(2), alignment: .trailing)
+            }.padding(14).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VioletBrand.row))
+            Text("It looks like this. Come back here once the switch is on.").font(.footnote).foregroundColor(.secondary)
+        }.accessibilityElement(children: .combine)
     }
 
     var body: some View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text("iOS only installs apps from a connection it trusts. Set this up once and every install stays on your iPhone.")
-                        .foregroundColor(.secondary)
-                    step(1, "Download the profile", "Safari opens. Tap Allow, then come back here.", done: downloaded || ready)
-                    step(2, "Install it", "Open Settings, tap Profile Downloaded at the top, then Install.", done: ready)
-                    step(3, "Turn it on", "In Settings, go to General → About → Certificate Trust Settings and switch on Violet.", done: ready)
+                    if stage == .trust {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("One switch left").font(.title2.bold())
+                            Text("The profile is installed. iOS keeps it off until you turn it on.").foregroundColor(.secondary)
+                        }
+                    } else {
+                        Text("iOS only installs apps from a connection it trusts. Set this up once and every install stays on your iPhone.")
+                            .foregroundColor(.secondary)
+                    }
+                    step(.download, "Download the profile", "Safari opens. Tap Allow, then come back here.")
+                    step(.install, "Install it", "Open Settings and go to General → VPN & Device Management. Tap Violet Installer, then Install.")
+                    step(.trust, "Turn it on", "In Settings, go to General → About. Scroll to the very bottom, tap Certificate Trust Settings and switch on Violet.")
+                    if stage == .trust { trustRow }
                     if let failure { Text(failure).foregroundColor(.red) }
-                    Text("The profile only works for this iPhone talking to itself. Violet deletes its signing key right after making it, so nobody can reuse it.")
-                        .font(.footnote).foregroundColor(.secondary)
+                    if stage == .download {
+                        Text("The profile only works for this iPhone talking to itself. Violet deletes its signing key right after making it, so nobody can reuse it.")
+                            .font(.footnote).foregroundColor(.secondary)
+                    }
                 }.padding(24).frame(maxWidth: 560, alignment: .leading)
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 14) {
-                    SwiftUI.Button { ready ? finish(.device) : downloaded ? settings() : download() } label: {
-                        Text(ready ? "Continue" : downloaded ? "Open Settings" : "Download Profile").font(.headline).frame(maxWidth: .infinity)
+                    SwiftUI.Button {
+                        switch stage {
+                        case .download: download()
+                        case .install, .trust: settings()
+                        case .ready: finish(.device)
+                        }
+                    } label: {
+                        Text(stage == .ready ? "Continue" : stage == .download ? "Download Profile" : "Open Settings").font(.headline).frame(maxWidth: .infinity)
                     }.modifier(VioletMainButton())
-                    if !ready {
+                    if stage != .ready {
                         SwiftUI.Button("Use a website instead") { finish(.web) }.font(.subheadline)
                         Text("Skips setup. Sends each app’s name, ID and version to api.palera.in. Never the app itself.")
                             .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
@@ -194,8 +224,18 @@ struct VioletInstallSetup: View {
     }
 
     private func check() {
-        guard !ready, UIApplication.shared.applicationState == .active else { return }
-        if VioletTrust.isReady { ready = true; UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        guard stage != .ready, UIApplication.shared.applicationState == .active else { return }
+        #if targetEnvironment(simulator)
+        if UserDefaults.standard.bool(forKey: "violetStageTrust") { stage = .trust; return }
+        #endif
+        if VioletTrust.isReady {
+            stage = .ready
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            // Nothing left to do here, so carry on with the install.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { finish(.device) }
+        } else if VioletTrust.isInstalled {
+            withAnimation { stage = .trust }
+        }
     }
 
     private func settings() {
@@ -220,7 +260,7 @@ struct VioletInstallSetup: View {
                 var opened = false
                 if #available(iOS 17, *), let safari = URL(string: "x-safari-" + next.profile.absoluteString) { opened = await UIApplication.shared.open(safari) }
                 if !opened { await UIApplication.shared.open(next.profile) }
-                downloaded = true
+                if stage == .download { stage = .install }
                 failure = nil
             } catch { failure = error.localizedDescription }
         }

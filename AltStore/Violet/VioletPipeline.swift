@@ -132,7 +132,7 @@ enum VioletPipeline {
         let taken = options.id
         let conflict = NSPredicate(format: "%K == %@ AND %K != %@", #keyPath(InstalledApp.resignedBundleIdentifier), taken, #keyPath(InstalledApp.bundleIdentifier), facts.bundle)
         if let other = InstalledApp.first(satisfying: conflict, in: DatabaseManager.shared.viewContext) {
-            throw VioletError("\(other.name) already uses the app ID \(taken). Your profile needs to allow another one. Wildcard profiles allow any.")
+            throw VioletError("\(other.name) already uses the app ID \(taken). Hold + and choose Change App Before Installing to pick another one.")
         }
 
         // iOS only replaces an app when both copies come from the same team.
@@ -156,6 +156,13 @@ enum VioletPipeline {
             }
         }.value
         temporary.append(signed.url.deletingLastPathComponent())
+        // The same goes for the identifier inside the signature, which changes with a different kind of profile.
+        if !extras.exportOnly, VioletInstaller.isInstalled(taken), let id = facts.installed ?? existing(taken),
+           let app = try? DatabaseManager.shared.viewContext.existingObject(with: id) as? InstalledApp,
+           let old = ALTApplication(fileURL: app.fileURL)?.entitlements["application-identifier"] as? String,
+           let new = ALTApplication(fileURL: slot)?.entitlements["application-identifier"] as? String, old != new {
+            throw VioletError("\(app.name) was signed with a different profile, and iOS won’t replace it. Delete it from your Home Screen, then install it again.")
+        }
         try Task.checkCancellation()
         progress.completedUnitCount = 75
 
@@ -195,12 +202,19 @@ enum VioletPipeline {
     private static func target(_ facts: Facts, _ profiles: [Data]) throws -> String {
         let running = Bundle.main.bundleIdentifier ?? ""
         if facts.bundle == VioletSigning.violetID { return running }
-        let parsed = profiles.compactMap { try? ALTProvisioningProfile(data: $0) }.filter { $0.expirationDate > Date() }
+        let all = profiles.compactMap { try? ALTProvisioningProfile(data: $0) }
+        let parsed = all.filter { $0.expirationDate > Date() }
+        guard !parsed.isEmpty else {
+            let ended = all.map(\.expirationDate).max().map { " on " + $0.formatted(date: .abbreviated, time: .omitted) } ?? ""
+            throw VioletError("Your provisioning profile expired\(ended). Add a new one in Settings → Certificates.")
+        }
         func covered(_ id: String) -> Bool { parsed.contains { VioletPolicy.matches($0.bundleIdentifier, id) } }
         if let resigned = facts.resigned, covered(resigned) { return resigned }
         if covered(facts.bundle) { return facts.bundle }
-        if let exact = parsed.first(where: { !$0.bundleIdentifier.contains("*") && $0.bundleIdentifier != running }) { return exact.bundleIdentifier }
-        throw VioletError("Your provisioning profile doesn’t cover \(facts.name). Add a wildcard profile, or one made for \(facts.bundle).")
+        // A profile for com.team.* covers com.team.<the app's own ID>.
+        if let wide = parsed.first(where: { $0.bundleIdentifier.hasSuffix(".*") }) { return wide.bundleIdentifier.dropLast() + facts.bundle }
+        // A profile made for one app still signs others under their own IDs.
+        return facts.resigned ?? facts.bundle
     }
 
     private static func download(_ url: URL, digest: String?, into progress: Progress) async throws -> URL {
