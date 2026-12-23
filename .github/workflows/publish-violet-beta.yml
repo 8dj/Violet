@@ -1,0 +1,96 @@
+name: Publish Violet Beta 11
+on:
+  push:
+    branches: [publish/violet-beta-11]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    if: github.repository == '8dj/Violet'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check and package build 0710
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 8dj/Violet
+        run: |
+          set -euo pipefail
+          gh api repos/8dj/Violet/actions/artifacts/17653108156/zip > build.zip
+          echo '7583c069ba220842998ab6411665cee773a7194545db2186b7341809b29719a3  build.zip' | sha256sum -c -
+          unzip build.zip Violet.ipa
+          mv Violet.ipa Violet-Beta-11.ipa
+          python3 - <<'PY'
+          import plistlib
+          from zipfile import ZipFile
+          full, lite = 'Violet-Beta-11.ipa', 'Violet-Beta-11-NoWidget.ipa'
+          app = 'Payload/SideStore.app/'
+          plugins = app + 'PlugIns/'
+          with ZipFile(full) as z:
+              assert z.testzip() is None
+              info = plistlib.loads(z.read(app + 'Info.plist'))
+              assert info['CFBundleDisplayName'] == 'Violet'
+              assert info['CFBundleIdentifier'] == 'com.8dj.Violet'
+              assert int(info['CFBundleVersion']) == 710
+              assert info['NSFaceIDUsageDescription']
+              assert 'stikdebug' in info['LSApplicationQueriesSchemes']
+              assert 'UIBackgroundModes' not in info
+              binary = z.read(app + info['CFBundleExecutable'])
+              assert binary[:8] == bytes.fromhex('cffaedfe0c000001'), 'main executable is not arm64'
+              assert {f.split('/')[3] for f in z.namelist() if f.startswith(plugins) and f != plugins} == {'AltWidgetExtension.appex'}
+              with ZipFile(lite, 'w') as w:
+                  for i in z.infolist():
+                      if not i.filename.startswith(plugins):
+                          w.writestr(i, z.read(i))
+          with ZipFile(full) as z, ZipFile(lite) as w:
+              assert w.testzip() is None
+              assert set(w.namelist()) == {f for f in z.namelist() if not f.startswith(plugins)}
+              assert all(w.read(f) == z.read(f) for f in w.namelist())
+              assert not any('.appex/' in f for f in w.namelist())
+          PY
+          sha256sum *.ipa | tee checksums.txt
+      - name: Publish both IPAs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 8dj/Violet
+        run: |
+          cat > notes.md <<'NOTES'
+          Build 0710 for iOS 15 and later. Sign the IPA before installing.
+
+          - **Violet-Beta-11-NoWidget.ipa** is recommended. It needs one provisioning profile.
+          - **Violet-Beta-11.ipa** includes the widget, which needs its own profile coverage.
+
+          **Before updating:** export a certificate backup. Sign Beta 11 with the same certificate and bundle ID as before.
+
+          ## Fixed
+
+          - Certificates whose profile was made for one app can now install other apps. Beta 10 stopped with "Your provisioning profile doesn't cover…".
+          - Profiles for a group of IDs, like `com.team.*`, now work without typing a bundle ID.
+          - The install setup shows which step you're on, notices when the profile is installed, and shows the last switch to turn on. It carries on by itself when that's done.
+          - An expired profile now says so.
+          - When iOS won't replace an app, Violet explains why.
+
+          ## Security
+
+          - Apps signed with a one-app profile can share Keychain access. Violet now locks your saved certificate and password so other apps can't read them, and gives each app without its own Keychain group a separate one.
+
+          ## Good to know
+
+          - With a one-app profile, notifications, Health and opening files from other apps may not work in the apps you install.
+          - If you delete Violet, you'll need to add your certificate again.
+
+          ## Testing
+
+          Tested in an iPhone simulator with a one-app profile: signing and saving apps from six real sources, moving a certificate over from Beta 10, and the on-device HTTPS server. The final iOS install step and the profile switch still need testing on a physical iPhone.
+          NOTES
+          gh release create violet-v0.8.1-beta.11 Violet-Beta-11-NoWidget.ipa Violet-Beta-11.ipa \
+            --target e8ad19bd8838071d4263158cdb873c6e967722b8 --prerelease --title 'Violet 0.8.1 Beta 11' --notes-file notes.md
+      - name: Verify published downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: 8dj/Violet
+        run: |
+          set -euo pipefail
+          gh release download violet-v0.8.1-beta.11 --pattern '*.ipa' --dir published
+          cd published
+          sha256sum --check ../checksums.txt
